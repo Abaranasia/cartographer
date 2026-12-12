@@ -4,11 +4,49 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 
 namespace cp = cartographer::plugin;
 
 namespace {
 const juce::Identifier kSchemaVersionKey{"schemaVersion"};
+// Additive state property (schema version stays 1): the engine's orbit clock as one 16-digit hex word per planet,
+// separated by commas. Each word is the exact bit pattern of the planet's orbital advance in turns, so the restore
+// is lossless; text keeps it independent of XML number formatting.
+const juce::Identifier kOrbitClockKey{"orbitClock"};
+
+juce::String encodeOrbitClock(const cartographer::OrbitClock& clock)
+{
+    juce::StringArray words;
+    for (const double v : clock) {
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &v, sizeof bits);
+        words.add(juce::String::toHexString(static_cast<juce::int64>(bits)).paddedLeft('0', 16));
+    }
+    return words.joinIntoString(",");
+}
+
+// Strict parse: exactly one 16-digit hex word per planet, each a finite value in [0,1). Anything else (corrupt,
+// negative, non-numeric, wrong count) is rejected as a whole and the caller falls back to clock 0.
+bool decodeOrbitClock(const juce::String& text, cartographer::OrbitClock& out)
+{
+    juce::StringArray words;
+    words.addTokens(text, ",", "");
+    if (words.size() != cartographer::kMaxPlanets) return false;
+    cartographer::OrbitClock tmp{};
+    for (int i = 0; i < words.size(); ++i) {
+        const auto w = words[i];
+        if (w.length() != 16 || !w.containsOnly("0123456789abcdefABCDEF")) return false;
+        const auto bits = static_cast<std::uint64_t>(w.getHexValue64());
+        double v = 0.0;
+        std::memcpy(&v, &bits, sizeof v);
+        if (!std::isfinite(v) || v < 0.0 || v >= 1.0) return false;
+        tmp[static_cast<std::size_t>(i)] = v;
+    }
+    out = tmp;
+    return true;
+}
 } // namespace
 
 CartographerAudioProcessor::CartographerAudioProcessor()
@@ -134,6 +172,10 @@ void CartographerAudioProcessor::getStateInformation(juce::MemoryBlock& destData
     // Planet positions are the radius/phase parameters, so the APVTS state carries them.
     auto state = apvts_.copyState();
     state.setProperty(kSchemaVersionKey, cp::kStateSchemaVersion, nullptr);
+    // The orbit clock is session state, not a parameter: it only ever lives in the saved copy, never in the live
+    // APVTS tree, so presets (which read the tree) cannot carry or change it.
+    cartographer::OrbitClock clock{};
+    if (engine_.getOrbitClock(clock)) state.setProperty(kOrbitClockKey, encodeOrbitClock(clock), nullptr);
     if (const auto xml = state.createXml()) copyXmlToBinary(*xml, destData);
 }
 
@@ -143,8 +185,14 @@ void CartographerAudioProcessor::setStateInformation(const void* data, int sizeI
     const auto xml = getXmlFromBinary(data, sizeInBytes);
     if (xml == nullptr || !xml->hasTagName(apvts_.state.getType())) return;
     // Unknown (newer) properties are ignored by the APVTS; parameters missing from an older preset keep their defaults.
-    apvts_.replaceState(juce::ValueTree::fromXml(*xml));
+    auto loaded = juce::ValueTree::fromXml(*xml);
+    // A missing or invalid clock means "start the orbits at 0", exactly as an old state always did.
+    cartographer::OrbitClock clock{};
+    if (!loaded.hasProperty(kOrbitClockKey) || !decodeOrbitClock(loaded.getProperty(kOrbitClockKey).toString(), clock)) clock.fill(0.0);
+    loaded.removeProperty(kOrbitClockKey, nullptr);
+    apvts_.replaceState(loaded);
     apvts_.state.setProperty(kSchemaVersionKey, cp::kStateSchemaVersion, nullptr);
+    engine_.setOrbitClock(clock); // applied by the audio thread at its next control tick
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new CartographerAudioProcessor(); }

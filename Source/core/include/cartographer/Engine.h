@@ -32,6 +32,11 @@ inline constexpr double kMinOrbitRadius = 0.1;
 inline constexpr double kMaxOrbitRadius = 0.55;
 inline constexpr double kMaxEccentricity = 0.9;
 
+// The orbit clock: per-planet orbital advance in turns, each in [0,1). This is the engine's whole persistent
+// orbital state (the position of a planet is its phase parameter plus this advance). It is accumulated from the
+// radius and time-scale history, so it is stored exactly as doubles rather than rebuilt from an elapsed time.
+using OrbitClock = std::array<double, kMaxPlanets>;
+
 // Periapsis direction of planet i (radians): planets are fanned out by the golden angle so that circular
 // and elliptical orbits do not all point the same way. The editor uses the same value for drag inversion.
 inline constexpr double kPeriapsisStep = 2.399963229728653;
@@ -95,6 +100,9 @@ struct EngineTelemetry {
     std::atomic<float> peakL{0.0f}; // decaying output peak meters
     std::atomic<float> peakR{0.0f};
     std::atomic<double> timeSec{0.0};
+    // Orbit clock published for state saving. Guarded by a sequence counter (odd while the audio thread writes).
+    std::atomic<std::uint32_t> orbitClockSeq{0};
+    std::atomic<double> orbitClock[kMaxPlanets] = {};
 };
 
 class Engine {
@@ -117,6 +125,14 @@ public:
 
     const EngineTelemetry& telemetry() const noexcept { return telemetry_; }
 
+    // Orbit clock hand-over. setOrbitClock may be called from one non-audio thread at a time (lock-free); the
+    // audio thread applies it at the next 32-sample control boundary (non-finite values become 0, others are
+    // wrapped into [0,1)). A request survives prepare()/reset(). getOrbitClock (any thread) returns the pending
+    // request if it has not been applied yet, otherwise the live clock; it returns false only if the audio thread
+    // kept rewriting the clock during every retry, in which case `out` is unchanged.
+    void setOrbitClock(const OrbitClock& clock) noexcept;
+    bool getOrbitClock(OrbitClock& out) const noexcept;
+
     static const char* alignmentName(int type) noexcept;
 
 private:
@@ -129,6 +145,8 @@ private:
 
     void applySeed(int seed) noexcept;
     void controlChunk(const EngineParams& p) noexcept;
+    void applyPendingOrbitClock() noexcept;
+    void publishOrbitClock() noexcept;
     void renderSpan(const EngineParams& p, float* left, float* right, int pos, int m) noexcept;
     void triggerAlignmentChord(const EngineParams& p, int newMode) noexcept;
     double rootWithTransposeHz(const EngineParams& p) const noexcept;
@@ -178,6 +196,11 @@ private:
     std::array<float, kControlBlock> voiceBuf_{}, dL_{}, dR_{}, grIn_{}, grL_{}, grR_{}, nzL_{}, nzR_{}, bL_{}, bR_{};
 
     EngineTelemetry telemetry_;
+
+    // Orbit clock request channel (a seqlock: odd version = being written).
+    std::atomic<std::uint32_t> requestVersion_{0};
+    std::atomic<std::uint32_t> appliedVersion_{0};
+    std::atomic<double> requested_[kMaxPlanets] = {};
 };
 
 } // namespace cartographer

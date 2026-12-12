@@ -63,10 +63,64 @@ void Engine::reset()
     prevForce_ = false;
     chunkPos_ = 0;
     time_ = 0.0;
+    publishOrbitClock(); // the clock is back at zero (a pending setOrbitClock request is kept)
     alignFlash_ = 0.0f;
     peakL_ = peakR_ = 0.0f;
     sDrone_.snap(0.0);
     sBells_.snap(0.0);
+}
+
+void Engine::setOrbitClock(const OrbitClock& clock) noexcept
+{
+    // Single writer: bump to odd, write, bump to even. The audio thread only accepts an even, unchanged version.
+    requestVersion_.fetch_add(1, std::memory_order_acq_rel);
+    for (std::size_t i = 0; i < clock.size(); ++i) requested_[i].store(clock[i], std::memory_order_relaxed);
+    requestVersion_.fetch_add(1, std::memory_order_release);
+}
+
+bool Engine::getOrbitClock(OrbitClock& out) const noexcept
+{
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        const auto req = requestVersion_.load(std::memory_order_acquire);
+        if ((req & 1u) != 0u) continue; // a request is being written
+        const bool pending = req != appliedVersion_.load(std::memory_order_acquire);
+        const std::uint32_t seq0 = pending ? 0u : telemetry_.orbitClockSeq.load(std::memory_order_acquire);
+        if (!pending && (seq0 & 1u) != 0u) continue;
+        OrbitClock tmp{};
+        for (std::size_t i = 0; i < tmp.size(); ++i)
+            tmp[i] = pending ? requested_[i].load(std::memory_order_relaxed) : telemetry_.orbitClock[i].load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (requestVersion_.load(std::memory_order_relaxed) != req) continue;
+        if (!pending && telemetry_.orbitClockSeq.load(std::memory_order_relaxed) != seq0) continue;
+        if (pending) {
+            // The pending values are raw; report what the audio thread will apply.
+            for (auto& v : tmp) v = wrapTurns(v);
+        }
+        out = tmp;
+        return true;
+    }
+    return false;
+}
+
+void Engine::applyPendingOrbitClock() noexcept
+{
+    const auto req = requestVersion_.load(std::memory_order_acquire);
+    if ((req & 1u) != 0u || req == appliedVersion_.load(std::memory_order_relaxed)) return;
+    std::array<double, kMaxPlanets> tmp{};
+    for (std::size_t i = 0; i < tmp.size(); ++i) tmp[i] = requested_[i].load(std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (requestVersion_.load(std::memory_order_relaxed) != req) return; // rewritten meanwhile: retry next chunk
+    for (std::size_t i = 0; i < tmp.size(); ++i) advance_[i] = wrapTurns(tmp[i]);
+    appliedVersion_.store(req, std::memory_order_release);
+}
+
+void Engine::publishOrbitClock() noexcept
+{
+    const auto seq = telemetry_.orbitClockSeq.load(std::memory_order_relaxed);
+    telemetry_.orbitClockSeq.store(seq + 1, std::memory_order_release);
+    std::atomic_thread_fence(std::memory_order_release);
+    for (std::size_t i = 0; i < advance_.size(); ++i) telemetry_.orbitClock[i].store(advance_[i], std::memory_order_relaxed);
+    telemetry_.orbitClockSeq.store(seq + 2, std::memory_order_release);
 }
 
 void Engine::noteOn(int note, float /*velocity*/) noexcept
@@ -163,7 +217,10 @@ void Engine::render(const EngineParams& p, float* left, float* right, int n) noe
     // the host splits its blocks. Rendering itself is per-sample and may start/stop anywhere inside a chunk.
     int done = 0;
     while (done < n) {
-        if (chunkPos_ == 0) controlChunk(p);
+        if (chunkPos_ == 0) {
+            applyPendingOrbitClock();
+            controlChunk(p);
+        }
         const int m = std::min(kControlBlock - chunkPos_, n - done);
         renderSpan(p, left + done, right + done, chunkPos_, m);
         done += m;
@@ -338,6 +395,7 @@ void Engine::controlChunk(const EngineParams& p) noexcept
     telemetry_.solarFlare.store(static_cast<float>(flare), std::memory_order_relaxed);
     telemetry_.flareCount.store(static_cast<std::uint32_t>(solar_.flareCount()), std::memory_order_relaxed);
     telemetry_.timeSec.store(time_, std::memory_order_relaxed);
+    publishOrbitClock();
 }
 
 void Engine::renderSpan(const EngineParams& p, float* left, float* right, int pos, int m) noexcept

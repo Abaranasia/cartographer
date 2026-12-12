@@ -3,6 +3,8 @@
 
 #include "PluginTestUtils.h"
 
+#include <memory>
+
 using namespace plugintest;
 namespace cp = cartographer::plugin;
 
@@ -116,4 +118,203 @@ TEST_CASE("A preset missing newer parameters keeps their defaults", "[plugin][st
     CHECK(raw(b, "root") == 40.0f);
     CHECK(raw(b, "p6_radius") == Catch::Approx(raw(fresh, "p6_radius")));
     CHECK(raw(b, "p6_level") == Catch::Approx(raw(fresh, "p6_level")));
+}
+
+// ---- Orbit clock persistence ------------------------------------------------------------------------------
+
+namespace {
+const char* const kClockKey = "orbitClock";
+
+std::unique_ptr<juce::XmlElement> xmlOf(const juce::MemoryBlock& mb)
+{
+    return juce::AudioProcessor::getXmlFromBinary(mb.getData(), static_cast<int>(mb.getSize()));
+}
+
+juce::MemoryBlock withClockAttribute(const juce::MemoryBlock& blob, const juce::String& value)
+{
+    auto xml = xmlOf(blob);
+    REQUIRE(xml != nullptr);
+    if (value.isEmpty()) xml->removeAttribute(kClockKey);
+    else xml->setAttribute(kClockKey, value);
+    juce::MemoryBlock out;
+    juce::AudioProcessor::copyXmlToBinary(*xml, out);
+    return out;
+}
+
+void load(CartographerAudioProcessor& p, const juce::MemoryBlock& blob)
+{
+    p.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+}
+
+// A processor with every planet moving, rendered for a whole number of 32-sample control ticks.
+void configureMoving(CartographerAudioProcessor& p)
+{
+    setPlain(p, "seed", 5.0f);
+    setPlain(p, "time_scale", 4.0f);
+    for (int i = 0; i < cp::kNumPlanets; ++i) {
+        setPlain(p, planetId(i, "enable"), 1.0f);
+        setPlain(p, planetId(i, "radius"), 0.14f + 0.06f * static_cast<float>(i));
+    }
+}
+
+constexpr int kTicksSamples = 12000; // 375 control ticks
+} // namespace
+
+TEST_CASE("State carries the orbit clock as an additive property and keeps schema version 1", "[plugin][state][orbitclock]")
+{
+    CartographerAudioProcessor a;
+    configureMoving(a);
+    prepare(a, 48000.0, 256);
+    render(a, kTicksSamples, 256);
+    const auto xml = xmlOf(saveState(a));
+    REQUIRE(xml != nullptr);
+    CHECK(xml->getIntAttribute("schemaVersion", 0) == 1);
+    REQUIRE(xml->hasAttribute(kClockKey));
+    CHECK(xml->getStringAttribute(kClockKey).isNotEmpty());
+}
+
+TEST_CASE("State round trip restores the orbit clock exactly", "[plugin][state][orbitclock]")
+{
+    CartographerAudioProcessor a, b;
+    configureMoving(a);
+    prepare(a, 48000.0, 256);
+    render(a, kTicksSamples, 256);
+    const auto blob = saveState(a);
+    const auto fresh = xmlOf(saveState(b));
+    REQUIRE(fresh != nullptr);
+    CHECK(fresh->getStringAttribute(kClockKey) != xmlOf(blob)->getStringAttribute(kClockKey)); // not vacuous
+
+    SECTION("loaded before prepare")
+    {
+        load(b, blob);
+        prepare(b, 48000.0, 256);
+        CHECK(xmlOf(saveState(b))->getStringAttribute(kClockKey) == xmlOf(blob)->getStringAttribute(kClockKey));
+    }
+    SECTION("loaded after prepare")
+    {
+        prepare(b, 48000.0, 256);
+        load(b, blob);
+        CHECK(xmlOf(saveState(b))->getStringAttribute(kClockKey) == xmlOf(blob)->getStringAttribute(kClockKey));
+    }
+}
+
+TEST_CASE("A restored processor resumes at the same planet positions and renders deterministically", "[plugin][state][orbitclock]")
+{
+    CartographerAudioProcessor a, b, c, fresh;
+    configureMoving(a);
+    prepare(a, 48000.0, 256);
+    render(a, kTicksSamples, 256);
+    const auto blob = saveState(a);
+    render(a, 32, 32); // A continues one control tick
+
+    for (auto* p : {&b, &c, &fresh}) {
+        if (p != &fresh) load(*p, blob);
+        else load(*p, withClockAttribute(blob, {})); // same parameters, no clock
+        prepare(*p, 48000.0, 256);
+    }
+    const auto rb = render(b, 32, 32);
+    const auto rf = render(fresh, 32, 32);
+    (void)rb;
+    (void)rf;
+    for (int i = 0; i < cp::kNumPlanets; ++i) {
+        INFO("planet " << i);
+        CHECK(b.getTelemetry().planetAdvanceTurns[i].load() == a.getTelemetry().planetAdvanceTurns[i].load());
+        CHECK(b.getTelemetry().planetX[i].load() == a.getTelemetry().planetX[i].load());
+        CHECK(b.getTelemetry().planetY[i].load() == a.getTelemetry().planetY[i].load());
+        CHECK(fresh.getTelemetry().planetAdvanceTurns[i].load() != a.getTelemetry().planetAdvanceTurns[i].load());
+    }
+
+    // Two restored processors render bit-identical audio whatever the host block size.
+    CartographerAudioProcessor d, e;
+    load(d, blob);
+    load(e, blob);
+    prepare(d, 48000.0, 512);
+    prepare(e, 48000.0, 7);
+    const auto rd = render(d, 20000, 512);
+    const auto re = render(e, 20000, 7);
+    CHECK(rd.left == re.left);
+    CHECK(rd.right == re.right);
+    // ...and that audio differs from a processor that restarted its orbits.
+    CartographerAudioProcessor z;
+    load(z, withClockAttribute(blob, {}));
+    prepare(z, 48000.0, 512);
+    CHECK(render(z, 20000, 512).left != rd.left);
+}
+
+TEST_CASE("Old states without an orbit clock load with the clock at zero", "[plugin][state][orbitclock]")
+{
+    CartographerAudioProcessor a, b;
+    configureMoving(a);
+    prepare(a, 48000.0, 256);
+    render(a, kTicksSamples, 256);
+    const auto old = withClockAttribute(saveState(a), {});
+    // b has been running too: loading a clock-less state restarts the orbits, like a fresh load.
+    configureMoving(b);
+    prepare(b, 48000.0, 256);
+    render(b, 6400, 256);
+    load(b, old);
+    CartographerAudioProcessor untouched;
+    CHECK(xmlOf(saveState(b))->getStringAttribute(kClockKey) == xmlOf(saveState(untouched))->getStringAttribute(kClockKey));
+    CHECK(raw(b, "time_scale") == Catch::Approx(4.0f)); // the parameters still load
+}
+
+TEST_CASE("Corrupt orbit clock values are ignored (clock 0) while parameters still load", "[plugin][state][orbitclock]")
+{
+    CartographerAudioProcessor a;
+    configureMoving(a);
+    prepare(a, 48000.0, 256);
+    render(a, kTicksSamples, 256);
+    const auto good = saveState(a);
+    const auto goodText = xmlOf(good)->getStringAttribute(kClockKey);
+    CartographerAudioProcessor untouched;
+    const auto zeroText = xmlOf(saveState(untouched))->getStringAttribute(kClockKey);
+    REQUIRE(goodText != zeroText);
+
+    const juce::String nan = "7ff8000000000000", inf = "7ff0000000000000", neg = "bfd0000000000000", big = "3ffc000000000000";
+    const juce::String ok = "3fe0000000000000";
+    const juce::StringArray corrupt{
+        "garbage",
+        "-5",
+        "12345",
+        "0",
+        " ",
+        ok + "," + ok,                                                    // too few words
+        ok + "," + ok + "," + ok + "," + ok + "," + ok + "," + ok + "," + ok, // too many
+        nan + "," + ok + "," + ok + "," + ok + "," + ok + "," + ok,       // NaN
+        ok + "," + inf + "," + ok + "," + ok + "," + ok + "," + ok,       // infinity
+        ok + "," + ok + "," + neg + "," + ok + "," + ok + "," + ok,       // negative
+        ok + "," + ok + "," + ok + "," + big + "," + ok + "," + ok,       // >= 1
+        ok + "," + ok + "," + ok + "," + ok + "," + ok + ",zzzzzzzzzzzzzzzz", // not hex
+        ok + "," + ok + "," + ok + "," + ok + "," + ok + ",3fe00000"};      // wrong width
+    for (const auto& text : corrupt) {
+        INFO("value '" << text << "'");
+        CartographerAudioProcessor b;
+        prepare(b, 48000.0, 256);
+        load(b, withClockAttribute(good, text));
+        CHECK(xmlOf(saveState(b))->getStringAttribute(kClockKey) == zeroText);
+        CHECK(raw(b, "time_scale") == Catch::Approx(4.0f));
+        const auto r = render(b, 2048, 256);
+        CHECK(allFinite(r.left));
+    }
+}
+
+TEST_CASE("Presets never change the orbit clock", "[plugin][state][orbitclock]")
+{
+    CartographerAudioProcessor a;
+    configureMoving(a);
+    prepare(a, 48000.0, 256);
+    render(a, kTicksSamples, 256);
+    const auto before = xmlOf(saveState(a))->getStringAttribute(kClockKey);
+    REQUIRE(before.isNotEmpty());
+
+    auto& pm = a.getPresetManager();
+    REQUIRE(cp::PresetManager::numFactoryPresets() > 0);
+    for (int i = 0; i < cp::PresetManager::numFactoryPresets(); ++i) {
+        INFO("factory preset " << i);
+        REQUIRE(pm.loadFactory(i).ok());
+        CHECK(xmlOf(saveState(a))->getStringAttribute(kClockKey) == before);
+    }
+    // The clock is also left alone while audio keeps running with the preset's parameters.
+    render(a, 32, 32);
+    CHECK(xmlOf(saveState(a))->getStringAttribute(kClockKey) != before);
 }
