@@ -24,6 +24,7 @@ starts (link the change folder), ships (move it to Done) or is dropped.
 | 5 | `planet-timbre` | Per-planet waveform or timbre choice. | New per-planet parameters, appended with a version hint. |
 | 6 | `eclipse-event` | A distinct event when planets line up with the star, alongside conjunction and opposition. | Extends `AlignmentDetector`; keep the cooldown and hysteresis behavior. |
 | 7 | `tempo-sync` | Optional tempo-synced mode for orbital speed. | Must keep the default tempo-independent behavior and block-size determinism. |
+| 8 | `comet-swarm` | Allow 1 to 3 comets at once, set by a new Comet Crowd parameter. At 1 the sound is identical to today. Follow-up to `comets`, after PR #7 merges. | `CometSystem` becomes an array with per-comet RNG streams. Define how sweeps combine (cap or strongest wins), share the bell voice cap, and expose several heads in telemetry. A third knob needs room in the 5x4 grid at 760x560.
 
 ## Ideas not yet scoped
 
