@@ -26,7 +26,7 @@ renders identical audio for any host block size.
 | Path | Contents |
 |---|---|
 | `Source/core` | `cartographer_core`: JUCE-free static library: `Rng`, `Kepler`, `Scales` (+ `ModeCrossfader`), `GravityField`, `AlignmentDetector`, `SolarActivity`, `DroneVoice`, `BellBank`, `GrainCloud`, `NoiseTexture`, `MasterStage`, `Engine` (+ `EngineParams`, lock-free `EngineTelemetry`) |
-| `Source/plugin` | `CartographerPlugin` (VST3 + Standalone): processor, APVTS layout, `StarChart` map component, editor, look and feel |
+| `Source/plugin` | `CartographerPlugin` (VST3 + Standalone): processor, APVTS layout, `PresetManager`, `StarChart` map component, editor, look and feel |
 | `tests` | Catch2 v3 tests of the core (incl. a 10 s offline render) and a guard that the core links no JUCE |
 | `tests/plugin` | Opt-in Catch2 tests of the real processor, parameter contract, state, audio, drag round trip and editor |
 | `cmake` | Warning policy, pinned JUCE fetch, JUCE-link guard script |
@@ -70,7 +70,8 @@ Per planet `pN_*` for N = 1..6: `enable`, `radius` (0.1-0.55, semi-major axis), 
 `ecc` (0-0.9), `level`, `moons` (0-2).
 
 State is the APVTS tree plus a `schemaVersion` property; planet positions are the radius/phase parameters, so they persist
-and automate. Orbit advance (time since start) is not persisted: orbits restart on load.
+and automate. The current preset name is stored as an extra `presetName` property (old states without it load fine; the
+schema version stays 1). Orbit advance (time since start) is not persisted: orbits restart on load.
 
 ## Editor
 
@@ -79,7 +80,17 @@ planets (hover highlight), moons, gravity lines (alpha follows the pull), alignm
 event. Drag a planet to move it, mouse wheel over a planet for eccentricity, double-click to enable/disable. Right panel:
 mode selector, Drone Always On, Force Alignment, 15 knobs, level meter and a per-planet inspector.
 
+### Presets
+
+A preset bar sits above the star chart: a combo box (Factory presets, then User presets), previous/next buttons (wrap
+around), Save (name prompt, asks before overwriting) and Delete (user presets only). The combo shows "(modified)" when the
+parameters differ from the loaded preset. There are 8 factory presets (including a deterministic `Init` equal to the
+parameter defaults); they are read-only and embedded in code. User presets are `*.cartographerpreset` XML files (the APVTS
+state plus `schemaVersion` and `presetName`) in `%APPDATA%/Cartographer/Presets` (the per-user application data folder on
+other platforms). Names are sanitised for file systems; corrupt, foreign or newer-schema files are rejected and leave the
+current sound untouched. Loading writes parameters from the message thread and does not restore orbit time or Force Alignment.
+
 ## Known limitations
 
-See the project hand-over notes: no preset browser, no moon/planet MIDI mapping beyond root transposition, orbit time is not
+See the project hand-over notes: no moon/planet MIDI mapping beyond root transposition, orbit time is not
 persisted, the editor is not tested with real mouse events (only the drag maths and hit testing).

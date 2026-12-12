@@ -91,11 +91,170 @@ void PlanetInspector::resized()
         if (knobs_[static_cast<std::size_t>(i)]) knobs_[static_cast<std::size_t>(i)]->setBounds(r.removeFromLeft(w));
 }
 
+// ---------------------------------------------------------------- PresetBar
+
+PresetBar::PresetBar(CartographerAudioProcessor& p) : processor_(p)
+{
+    combo_.setTextWhenNothingSelected("No preset");
+    combo_.onChange = [this] { comboChanged(); };
+    addAndMakeVisible(combo_);
+    prev_.onClick = [this] { step(-1); };
+    next_.onClick = [this] { step(+1); };
+    save_.onClick = [this] { promptSave(); };
+    delete_.onClick = [this] { confirmDelete(); };
+    for (auto* b : {&prev_, &next_, &save_, &delete_}) addAndMakeVisible(*b);
+    refresh();
+    startTimerHz(4);
+}
+
+PresetBar::~PresetBar()
+{
+    stopTimer();
+    combo_.onChange = nullptr;
+}
+
+void PresetBar::resized()
+{
+    auto r = getLocalBounds();
+    prev_.setBounds(r.removeFromLeft(26));
+    r.removeFromLeft(3);
+    delete_.setBounds(r.removeFromRight(56));
+    r.removeFromRight(3);
+    save_.setBounds(r.removeFromRight(50));
+    r.removeFromRight(3);
+    next_.setBounds(r.removeFromRight(26));
+    r.removeFromRight(3);
+    combo_.setBounds(r);
+}
+
+void PresetBar::refresh()
+{
+    const juce::ScopedValueSetter<bool> guard(updating_, true);
+    entries_ = processor_.getPresetManager().list();
+    combo_.clear(juce::dontSendNotification);
+    bool addedUserHeading = false;
+    combo_.addSectionHeading("Factory");
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        if (!entries_[i].factory && !addedUserHeading) {
+            combo_.addSectionHeading("User");
+            addedUserHeading = true;
+        }
+        combo_.addItem(entries_[i].name, static_cast<int>(i) + 1);
+    }
+    updateStatus();
+}
+
+void PresetBar::updateStatus()
+{
+    const juce::ScopedValueSetter<bool> guard(updating_, true);
+    const auto& mgr = processor_.getPresetManager();
+    const auto name = mgr.currentPresetName();
+    int id = 0;
+    bool isUser = false;
+    for (std::size_t i = 0; i < entries_.size() && name.isNotEmpty(); ++i)
+        if (entries_[i].name.equalsIgnoreCase(name)) {
+            id = static_cast<int>(i) + 1;
+            isUser = !entries_[i].factory;
+            break;
+        }
+    combo_.setSelectedId(id, juce::dontSendNotification);
+    if (id != 0 && mgr.isModified())
+        combo_.setText(name + " (modified)", juce::dontSendNotification);
+    else if (id == 0 && name.isNotEmpty())
+        combo_.setText(name, juce::dontSendNotification); // saved by another instance; not in the list yet
+    delete_.setEnabled(isUser);
+}
+
+void PresetBar::comboChanged()
+{
+    if (updating_) return;
+    const int id = combo_.getSelectedId();
+    if (id < 1 || id > static_cast<int>(entries_.size())) return;
+    const auto res = processor_.getPresetManager().load(entries_[static_cast<std::size_t>(id) - 1]);
+    updateStatus();
+    if (!res.ok()) showError(res.message);
+}
+
+void PresetBar::step(int direction)
+{
+    const auto res = direction > 0 ? processor_.getPresetManager().loadNext() : processor_.getPresetManager().loadPrevious();
+    updateStatus();
+    if (!res.ok()) showError(res.message);
+}
+
+void PresetBar::showError(const juce::String& message)
+{
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                                     .withIconType(juce::MessageBoxIconType::WarningIcon)
+                                     .withTitle("Cartographer presets")
+                                     .withMessage(message)
+                                     .withButton("OK"),
+                                 [](int) {});
+}
+
+void PresetBar::promptSave()
+{
+    const auto current = processor_.getPresetManager().currentPresetName();
+    const bool currentIsUser = delete_.isEnabled();
+    auto* window = new juce::AlertWindow("Save preset", "Preset name:", juce::MessageBoxIconType::NoIcon, this);
+    window->addTextEditor("name", currentIsUser ? current : juce::String(), "Name");
+    window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<PresetBar> self(this);
+    window->enterModalState(true,
+                            juce::ModalCallbackFunction::create([self, window](int result) {
+                                if (result != 1 || self == nullptr) return;
+                                self->trySave(window->getTextEditorContents("name"), false);
+                            }),
+                            true);
+}
+
+void PresetBar::trySave(const juce::String& name, bool overwrite)
+{
+    auto& mgr = processor_.getPresetManager();
+    const auto res = mgr.saveUser(name, overwrite);
+    if (res.error == PresetError::alreadyExists) {
+        juce::Component::SafePointer<PresetBar> self(this);
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                                         .withIconType(juce::MessageBoxIconType::QuestionIcon)
+                                         .withTitle("Overwrite preset?")
+                                         .withMessage("A preset named \"" + PresetManager::sanitizeName(name) + "\" already exists.")
+                                         .withButton("Overwrite")
+                                         .withButton("Cancel"),
+                                     [self, name](int result) {
+                                         if (result == 1 && self != nullptr) self->trySave(name, true);
+                                     });
+        return;
+    }
+    refresh();
+    if (!res.ok()) showError(res.message);
+}
+
+void PresetBar::confirmDelete()
+{
+    const auto name = processor_.getPresetManager().currentPresetName();
+    if (!delete_.isEnabled() || name.isEmpty()) return;
+    juce::Component::SafePointer<PresetBar> self(this);
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                                     .withIconType(juce::MessageBoxIconType::QuestionIcon)
+                                     .withTitle("Delete preset?")
+                                     .withMessage("Delete the user preset \"" + name + "\"?")
+                                     .withButton("Delete")
+                                     .withButton("Cancel"),
+                                 [self, name](int result) {
+                                     if (result != 1 || self == nullptr) return;
+                                     const auto res = self->processor_.getPresetManager().deleteUser(name);
+                                     self->refresh();
+                                     if (!res.ok()) self->showError(res.message);
+                                 });
+}
+
 // ---------------------------------------------------------------- Editor
 
 CartographerEditor::CartographerEditor(CartographerAudioProcessor& p)
     : juce::AudioProcessorEditor(&p),
       processor_(p),
+      presetBar_(p),
       chart_(p),
       meter_(p),
       inspector_(p.getValueTreeState())
@@ -103,6 +262,7 @@ CartographerEditor::CartographerEditor(CartographerAudioProcessor& p)
     setLookAndFeel(&laf_);
     auto& state = p.getValueTreeState();
 
+    addAndMakeVisible(presetBar_);
     addAndMakeVisible(chart_);
     chart_.onSelectionChanged = [this](int idx) { inspector_.setPlanet(idx); };
 
@@ -196,7 +356,10 @@ void CartographerEditor::resized()
     auto r = getLocalBounds();
     const int panelW = std::clamp(static_cast<int>(getWidth() * 0.34f), 290, 360);
     auto right = r.removeFromRight(panelW).reduced(8);
-    chart_.setBounds(r.reduced(6));
+    auto left = r.reduced(6);
+    presetBar_.setBounds(left.removeFromTop(26));
+    left.removeFromTop(4);
+    chart_.setBounds(left);
 
     title_.setBounds(right.removeFromTop(28));
     right.removeFromTop(2);

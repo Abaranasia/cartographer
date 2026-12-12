@@ -25,6 +25,8 @@ target_sources(CartographerPlugin PRIVATE
   PluginEditor.h
   PluginProcessor.cpp
   PluginProcessor.h
+  PresetManager.cpp
+  PresetManager.h
   StarChart.cpp
   StarChart.h)
 

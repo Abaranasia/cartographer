@@ -48,6 +48,41 @@ private:
     int planet_ = 0;
 };
 
+// Compact preset browser: combo (Factory then User), previous/next, Save and Delete. All logic is in PresetManager;
+// this component only presents it. The shown text and the Delete button follow the processor state (polled at 4 Hz,
+// so host-driven state restores are reflected too).
+class PresetBar : public juce::Component, private juce::Timer {
+public:
+    explicit PresetBar(CartographerAudioProcessor&);
+    ~PresetBar() override;
+
+    void resized() override;
+
+    juce::ComboBox& combo() noexcept { return combo_; }
+    bool isDeleteEnabled() const noexcept { return delete_.isEnabled(); }
+    // Rebuilds the combo from the preset list and re-syncs selection and text.
+    void refresh();
+
+private:
+    void timerCallback() override { updateStatus(); }
+    void updateStatus();
+    void comboChanged();
+    void step(int direction);
+    void promptSave();
+    void trySave(const juce::String& name, bool overwrite);
+    void confirmDelete();
+    void showError(const juce::String& message);
+
+    CartographerAudioProcessor& processor_;
+    juce::ComboBox combo_;
+    juce::TextButton prev_{"<"};
+    juce::TextButton next_{">"};
+    juce::TextButton save_{"Save"};
+    juce::TextButton delete_{"Delete"};
+    std::vector<PresetEntry> entries_;
+    bool updating_ = false;
+};
+
 class CartographerEditor : public juce::AudioProcessorEditor {
 public:
     explicit CartographerEditor(CartographerAudioProcessor&);
@@ -57,6 +92,7 @@ public:
     void resized() override;
 
     StarChart& starChart() noexcept { return chart_; }
+    PresetBar& presetBar() noexcept { return presetBar_; }
 
 private:
     void releaseForceAlignmentSoon();
@@ -64,6 +100,7 @@ private:
     CartographerAudioProcessor& processor_;
     CartographerLookAndFeel laf_;
 
+    PresetBar presetBar_;
     StarChart chart_;
     LevelMeter meter_;
     juce::Label title_;
