@@ -1,0 +1,85 @@
+# Cartographer
+
+A generative ambient synthesizer (VST3 + Standalone, JUCE/C++17). You do not compose notes: you explore an
+imaginary astronomical system on a celestial map (the "Star Chart"). A star sits at the centre; up to six planets
+orbit it, each planet is a drone voice, and the geometry of the system is the music.
+
+## Concept and musical mapping
+
+| Idea | How it sounds | Where |
+|---|---|---|
+| **Orbital distance -> pitch** | Orbital frequency follows Kepler's third law, `T ~ a^1.5`, so `f ~ a^-1.5`. `log2(ratio) = 1.5 * log2(a0 / a)` with `a0 = 0.3` (the reference radius plays the Root). Moving a planet outward lowers it; 4x the distance is 3 octaves down. The result can be snapped (param **Snap**) to the nearest degree of the current just-intonation mode. | `Scales.h` |
+| **Root** | `rootHz` from the **Root** parameter times the MIDI transposition: a note-on transposes the whole system relative to C4 (note 60 = neutral), gliding over ~0.25 s. With **Drone Always On** the drone plays continuously; without it the drone gate follows the held keys. | `Engine.cpp` |
+| **Eccentricity** | Each orbit is an ellipse with the star at a focus (Kepler's equation is solved numerically). The instantaneous point drives sound: pitch drift (up to +-2.5 semitones, sharper near the star), filter cutoff, amplitude and FM depth. Orbital speed follows `n ~ a^-1.5` times **Time Scale** (tempo independent). | `Kepler.h` |
+| **Dragging** | Dropping a planet at polar `(r, theta)` is inverted exactly (`solveDrop`) into the mean orbit `(a, phase)`, taking the orbit's current advance into account, and written to `pN_radius` / `pN_phase` (host gestures + automation). | `StarChart.cpp` |
+| **Gravity** | A bounded, deterministic influence model (not an N-body integrator): softened inverse-square pull between planet pairs drives detune toward the neighbour's pitch (|x| <= 40 cents) plus a slow beating offset, ducking/swelling by relative mass (louder planets weigh more), and brightness. **Gravity** scales it; 0 is exactly neutral. | `GravityField.h` |
+| **Moons** | 0-2 per planet. Each moon orbits on a fixed ellipse; every periapsis and apoapsis crossing plays a "spectral bell" note (inharmonic partials 1, 2.76, 5.40, 8.93, 13.34, 18.64 with exponential decays). Notes come from a seeded random walk over the degrees of the current mode, rooted on the planet's pitch; velocity follows the moon's orbital speed at the crossing. Reproducible for a given **Seed**. Level: **Moons** and **Bells**. | `Engine.cpp`, `BellBank.h` |
+| **Solar Activity** | A seeded mean-reverting random walk toward the parameter plus rare Poisson flares (none at 0). It opens a coloured noise bed and shapes a granular cloud (density, size and pitch scatter) that samples a 2.5 s buffer fed by the planet drone mix. Flares briefly brighten everything. | `SolarActivity.h`, `NoiseTexture.h`, `GrainCloud.h` |
+| **Alignments** | A detector finds 3+ planets within **Align Tolerance** (conjunction) or on a line through the star (opposition), with hysteresis (releases only at 1.6x the tolerance) and a 25 s cooldown, so events are rare. An event advances the mode (Lydian -> Dorian -> Phrygian -> Whole Tone -> Spectral -> Mixolydian -> Aeolian -> ...) with a 6 s smoothstep crossfade of the ratio tables and triggers a slow bell chord swell. **Force Alignment** fires one event for testing. | `AlignmentDetector.h` |
+| **Master** | Preallocated Freeverb-style stereo reverb, DC blocker, master gain and a bounded soft limiter (never exceeds +-1; non-finite samples become 0). | `MasterStage.h` |
+
+Planets are panned by the map x position. Everything is smoothed or glided; mode changes crossfade; the engine
+renders identical audio for any host block size.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `Source/core` | `cartographer_core`: JUCE-free static library: `Rng`, `Kepler`, `Scales` (+ `ModeCrossfader`), `GravityField`, `AlignmentDetector`, `SolarActivity`, `DroneVoice`, `BellBank`, `GrainCloud`, `NoiseTexture`, `MasterStage`, `Engine` (+ `EngineParams`, lock-free `EngineTelemetry`) |
+| `Source/plugin` | `CartographerPlugin` (VST3 + Standalone): processor, APVTS layout, `StarChart` map component, editor, look and feel |
+| `tests` | Catch2 v3 tests of the core (incl. a 10 s offline render) and a guard that the core links no JUCE |
+| `tests/plugin` | Opt-in Catch2 tests of the real processor, parameter contract, state, audio, drag round trip and editor |
+| `cmake` | Warning policy, pinned JUCE fetch, JUCE-link guard script |
+
+## Build and test
+
+Requirements: CMake 3.25+, a C++17 compiler (developed with Visual Studio 18 2026, MSVC), git. Catch2 v3.8.1 is
+fetched at a pinned commit (offline: `-DFETCHCONTENT_SOURCE_DIR_CATCH2=<checkout>` or `-DCARTOGRAPHER_USE_SYSTEM_CATCH2=ON`).
+
+Core library and tests (no JUCE needed):
+
+```
+cmake -S . -B build -G "Visual Studio 18 2026"
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Plugin (VST3 + Standalone) and plugin-layer tests, in a separate build directory. JUCE comes from
+`CARTOGRAPHER_JUCE_DIR` (default `../../JUCE`), falling back to the pinned download (JUCE 9.0.0) when that path has no JUCE
+(`-DCARTOGRAPHER_JUCE_FETCH=OFF` to forbid the download):
+
+```
+cmake -S . -B build-plugin -G "Visual Studio 18 2026" -DCARTOGRAPHER_BUILD_PLUGIN=ON
+cmake --build build-plugin --config Release --target cartographer_plugin
+cmake --build build-plugin --config Release --target cartographer_plugin_tests
+ctest --test-dir build-plugin -C Release --output-on-failure
+```
+
+Artifacts: `build-plugin/Source/plugin/CartographerPlugin_artefacts/Release/VST3/Cartographer.vst3` and
+`.../Standalone/Cartographer.exe`. `COPY_PLUGIN_AFTER_BUILD` is off; copy the `.vst3` to
+`C:\Program Files\Common Files\VST3` yourself. Debug builds work but the engine tests render many seconds of audio, so
+prefer Release for test runs.
+
+## Parameters (54, IDs are stable and lowercase)
+
+Globals: `root` (MIDI note 24-72, default A2), `scale_mode` (7 modes), `drone_always_on`, `drone_level`, `bells_level`,
+`moons_mix`, `grain_level`, `noise_level`, `solar_activity`, `gravity`, `time_scale` (0.05-8x), `snap`, `reverb_mix`,
+`reverb_size`, `master_volume` (dB), `align_tolerance` (2-30 deg), `seed` (0-9999), `force_alignment` (momentary).
+
+Per planet `pN_*` for N = 1..6: `enable`, `radius` (0.1-0.55, semi-major axis), `phase` (turns, 0-1; orbital phase offset),
+`ecc` (0-0.9), `level`, `moons` (0-2).
+
+State is the APVTS tree plus a `schemaVersion` property; planet positions are the radius/phase parameters, so they persist
+and automate. Orbit advance (time since start) is not persisted: orbits restart on load.
+
+## Editor
+
+Resizable (default 900x640). Star chart with rings, angle ticks, glowing star with solar-flare pulse, elliptical orbit paths,
+planets (hover highlight), moons, gravity lines (alpha follows the pull), alignment flash, current mode and last alignment
+event. Drag a planet to move it, mouse wheel over a planet for eccentricity, double-click to enable/disable. Right panel:
+mode selector, Drone Always On, Force Alignment, 15 knobs, level meter and a per-planet inspector.
+
+## Known limitations
+
+See the project hand-over notes: no preset browser, no moon/planet MIDI mapping beyond root transposition, orbit time is not
+persisted, the editor is not tested with real mouse events (only the drag maths and hit testing).
