@@ -1,0 +1,183 @@
+#pragma once
+// Top-level Cartographer engine. JUCE-free: renders stereo blocks from a plain-struct parameter snapshot.
+//
+// Signal flow per 32-sample control chunk:
+//   orbits (Kepler) -> pitch mapping (period law + scale snap + mode crossfade) -> gravity -> drone voices
+//   -> alignment detector (mode change + bell chord) ; moons (bell notes) ; solar activity -> noise + grains
+//   -> bus mix -> master stage (reverb, gain, limiter)
+#include <cartographer/AlignmentDetector.h>
+#include <cartographer/BellBank.h>
+#include <cartographer/DroneVoice.h>
+#include <cartographer/GrainCloud.h>
+#include <cartographer/GravityField.h>
+#include <cartographer/Kepler.h>
+#include <cartographer/MasterStage.h>
+#include <cartographer/NoiseTexture.h>
+#include <cartographer/Rng.h>
+#include <cartographer/Scales.h>
+#include <cartographer/SolarActivity.h>
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+
+namespace cartographer {
+
+inline constexpr int kMaxPlanets = 6;
+inline constexpr int kMaxMoons = 2;
+inline constexpr int kControlBlock = 32;
+
+// Map limits for the mean orbit radius (semi-major axis).
+inline constexpr double kMinOrbitRadius = 0.1;
+inline constexpr double kMaxOrbitRadius = 0.55;
+inline constexpr double kMaxEccentricity = 0.9;
+
+// Periapsis direction of planet i (radians): planets are fanned out by the golden angle so that circular
+// and elliptical orbits do not all point the same way. The editor uses the same value for drag inversion.
+inline constexpr double kPeriapsisStep = 2.399963229728653;
+inline constexpr double planetPeriapsisAngle(int planetIndex) noexcept { return kPeriapsisStep * planetIndex; }
+
+struct PlanetParams {
+    bool enabled = false;
+    float radius = 0.3f;        // mean orbit radius (semi-major axis), map units
+    float phaseTurns = 0.0f;    // orbital phase offset in turns (mean anomaly / 2 pi)
+    float eccentricity = 0.0f;  // 0..0.9
+    float level = 0.7f;         // 0..1
+    int moons = 0;              // 0..2
+};
+
+struct EngineParams {
+    float rootHz = 110.0f;
+    int scaleMode = 0;
+    bool droneAlwaysOn = true;
+    float droneLevel = 0.7f;
+    float bellsLevel = 0.6f;
+    float moonsMix = 0.6f;
+    float grainLevel = 0.3f;
+    float noiseLevel = 0.2f;
+    float solarActivity = 0.3f;
+    float gravity = 0.5f;
+    float timeScale = 1.0f;
+    float snap = 1.0f;          // 0 = continuous pitches, 1 = snapped to the scale
+    float reverbMix = 0.3f;
+    float reverbSize = 0.7f;
+    float masterGain = 0.8f;    // linear
+    float alignmentToleranceDeg = 12.0f;
+    int seed = 1;
+    bool forceAlignment = false; // rising edge forces one alignment event
+    std::array<PlanetParams, kMaxPlanets> planets{};
+};
+
+// Lock-free snapshot published by the audio thread for the editor (relaxed atomics, no shared locks).
+struct EngineTelemetry {
+    std::atomic<float> planetX[kMaxPlanets] = {};
+    std::atomic<float> planetY[kMaxPlanets] = {};
+    std::atomic<float> planetR[kMaxPlanets] = {};
+    std::atomic<float> planetAngle[kMaxPlanets] = {};
+    std::atomic<float> planetCloseness[kMaxPlanets] = {};  // cos(E): +1 periapsis
+    std::atomic<float> planetAdvanceTurns[kMaxPlanets] = {}; // orbital advance in [0,1): lets the UI invert a drag
+    std::atomic<float> planetFreqHz[kMaxPlanets] = {};
+    std::atomic<float> planetPull[kMaxPlanets] = {};
+    std::atomic<float> moonX[kMaxPlanets][kMaxMoons] = {};  // relative to the planet, map units
+    std::atomic<float> moonY[kMaxPlanets][kMaxMoons] = {};
+    std::atomic<int> currentMode{0};
+    std::atomic<int> targetMode{0};
+    std::atomic<float> modeMix{0.0f};
+    std::atomic<std::uint32_t> alignmentCount{0};
+    std::atomic<int> lastAlignmentType{0}; // AlignmentType
+    std::atomic<int> lastAlignmentPlanets{0};
+    std::atomic<float> alignmentFlash{0.0f}; // 1 at an event, decays over ~2 s
+    std::atomic<float> solarIntensity{0.0f};
+    std::atomic<float> solarFlare{0.0f};
+    std::atomic<std::uint32_t> flareCount{0};
+    std::atomic<std::uint32_t> moonNoteCount{0};
+    std::atomic<float> lastMoonNoteHz{0.0f};
+    std::atomic<float> peakL{0.0f}; // decaying output peak meters
+    std::atomic<float> peakR{0.0f};
+    std::atomic<double> timeSec{0.0};
+};
+
+class Engine {
+public:
+    Engine() = default;
+    Engine(const Engine&) = delete;
+    Engine& operator=(const Engine&) = delete;
+
+    // Allocates (not real-time safe). Call before render().
+    void prepare(double sampleRate);
+    void reset();
+
+    // MIDI-style control; call between render() calls (audio thread).
+    void noteOn(int note, float velocity) noexcept;
+    void noteOff(int note) noexcept;
+    void allNotesOff() noexcept;
+
+    // Overwrites left/right with n samples. Output is finite and within [-1, 1]. Real-time safe.
+    void render(const EngineParams& p, float* left, float* right, int n) noexcept;
+
+    const EngineTelemetry& telemetry() const noexcept { return telemetry_; }
+
+    static const char* alignmentName(int type) noexcept;
+
+private:
+    struct Moon {
+        Rng rng;
+        double phase = 0.0;
+        double ecc = 0.4;
+        int degree = 0;
+    };
+
+    void applySeed(int seed) noexcept;
+    void controlChunk(const EngineParams& p) noexcept;
+    void renderSpan(const EngineParams& p, float* left, float* right, int pos, int m) noexcept;
+    void triggerAlignmentChord(const EngineParams& p, int newMode) noexcept;
+    double rootWithTransposeHz(const EngineParams& p) const noexcept;
+
+    double sr_ = 48000.0;
+    bool prepared_ = false;
+    bool seeded_ = false;
+    int lastSeed_ = 0;
+    int lastParamMode_ = -1;
+    bool prevForce_ = false;
+    int chunkPos_ = 0; // position inside the global 32-sample control grid
+    double time_ = 0.0;
+
+    // Orbits
+    std::array<double, kMaxPlanets> advance_{};
+    std::array<OrbitState, kMaxPlanets> orbit_{};
+    std::array<double, kMaxPlanets> meanAnomaly_{};
+    std::array<double, kMaxPlanets> mappedLog2_{};
+    std::array<double, kMaxPlanets> baseFreq_{}; // mean-orbit pitch (no drift, no gravity) for moon notes
+    std::array<double, kMaxPlanets> pan_{};
+    std::array<double, kMaxPlanets> gainStartL_{}, gainStartR_{}, gainEndL_{}, gainEndR_{};
+    std::array<DroneVoice, kMaxPlanets> voices_;
+    std::array<std::array<Moon, kMaxMoons>, kMaxPlanets> moons_{};
+
+    ModeCrossfader xf_;
+    AlignmentDetector detector_{25.0, 1.6};
+    SolarActivity solar_;
+    BellBank bells_;
+    GrainCloud grains_;
+    NoiseTexture noise_;
+    MasterStage master_;
+    Rng chordRng_;
+
+    // MIDI
+    std::array<int, 16> held_{};
+    int heldCount_ = 0;
+    double transposeSemis_ = 0.0;
+    double transposeTarget_ = 0.0;
+    double gate_ = 1.0;
+    double gatePrev_ = 1.0;
+
+    OnePole sDrone_, sBells_;
+    float alignFlash_ = 0.0f;
+    float peakL_ = 0.0f, peakR_ = 0.0f;
+
+    // Chunk scratch (fixed size, no allocation)
+    std::array<float, kControlBlock> voiceBuf_{}, dL_{}, dR_{}, grIn_{}, grL_{}, grR_{}, nzL_{}, nzR_{}, bL_{}, bR_{};
+
+    EngineTelemetry telemetry_;
+};
+
+} // namespace cartographer
