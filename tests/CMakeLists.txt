@@ -32,7 +32,9 @@ add_executable(cartographer_tests
   test_grain_cloud.cpp
   test_noise_texture.cpp
   test_master_stage.cpp
+  test_comet.cpp
   test_engine.cpp
+  test_engine_golden.cpp
   test_performance.cpp)
 target_include_directories(cartographer_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
