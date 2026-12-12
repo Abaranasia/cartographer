@@ -9,7 +9,7 @@ orbit it, each planet is a drone voice, and the geometry of the system is the mu
 | Idea | How it sounds | Where |
 |---|---|---|
 | **Orbital distance -> pitch** | Orbital frequency follows Kepler's third law, `T ~ a^1.5`, so `f ~ a^-1.5`. `log2(ratio) = 1.5 * log2(a0 / a)` with `a0 = 0.3` (the reference radius plays the Root). Moving a planet outward lowers it; 4x the distance is 3 octaves down. The result can be snapped (param **Snap**) to the nearest degree of the current just-intonation mode. | `Scales.h` |
-| **Root** | `rootHz` from the **Root** parameter times the MIDI transposition: a note-on transposes the whole system relative to C4 (note 60 = neutral), gliding over ~0.25 s. With **Drone Always On** the drone plays continuously; without it the drone gate follows the held keys. | `Engine.cpp` |
+| **Root** | `rootHz` from the **Root** parameter times the MIDI transposition: a note-on transposes the whole system relative to C4 (note 60 = neutral), gliding over ~0.25 s. With **Drone Always On** the drone plays continuously; without it the drone gate follows the held keys. Pitch bend, mod wheel, velocity and sustain add performance control (see [MIDI](#midi)). | `Engine.cpp` |
 | **Eccentricity** | Each orbit is an ellipse with the star at a focus (Kepler's equation is solved numerically). The instantaneous point drives sound: pitch drift (up to +-2.5 semitones, sharper near the star), filter cutoff, amplitude and FM depth. Orbital speed follows `n ~ a^-1.5` times **Time Scale** (tempo independent). | `Kepler.h` |
 | **Dragging** | Dropping a planet at polar `(r, theta)` is inverted exactly (`solveDrop`) into the mean orbit `(a, phase)`, taking the orbit's current advance into account, and written to `pN_radius` / `pN_phase` (host gestures + automation). | `StarChart.cpp` |
 | **Gravity** | A bounded, deterministic influence model (not an N-body integrator): softened inverse-square pull between planet pairs drives detune toward the neighbour's pitch (|x| <= 40 cents) plus a slow beating offset, ducking/swelling by relative mass (louder planets weigh more), and brightness. **Gravity** scales it; 0 is exactly neutral. | `GravityField.h` |
@@ -95,7 +95,25 @@ state plus `schemaVersion` and `presetName`) in `%APPDATA%/Cartographer/Presets`
 other platforms). Names are sanitised for file systems; corrupt, foreign or newer-schema files are rejected and leave the
 current sound untouched. Loading writes parameters from the message thread and does not restore orbit time or Force Alignment.
 
+## MIDI
+
+Omni-channel (the channel is ignored); everything below is transient: it is not saved in the plugin state, presets and
+state loads do not touch it, and `prepareToPlay` resets it. Events are applied on the engine's 32-sample control grid
+(smoothed there), so the output is bit-identical for any host block size and any position of an event inside a chunk.
+
+| Control | Behaviour |
+|---|---|
+| Note on / off | Transposes the system relative to C4 (60 = neutral), ~0.25 s glide; the newest held key wins, releasing falls back to the previous one. |
+| Pitch bend | Standard +-2 semitones, 14-bit, centre (8192) = no change, ~30 ms smoothing. It adds to the note transposition *before* the pitch mapping, so drones, moon notes and alignment chords move together and snapped intervals keep their ratios (drift and gravity detune ride on top as before). |
+| Mod wheel (CC1) | 0..1 (~50 ms smoothing) adds up to **+0.6 Solar Activity** and **+0.5 Gravity** inside the engine, capped at 1 (a value already above 1 is not lowered). The parameters themselves are never written, so host automation and saved state are untouched. |
+| Velocity | With **Drone Always On** off, the drone gate of a held-note session opens to `0.3 + 0.7 * velocity` (0 -> 0.3, 0.5 -> 0.65, 1 -> 1.0): never silent, never above the Drone level. The gate glides (~0.8 s), and releasing back to an earlier held key uses that key's velocity. Ignored with Drone Always On. |
+| Sustain (CC64) | `>= 64` is down. With Drone Always On off, a key released (or played) while the pedal is down keeps the gate open until the pedal is released. Pedal down with no keys opens nothing; releasing it while keys are held keeps them sounding. |
+| CC123 / CC120 | All notes off: clears held and sustained keys (the transposition stays). |
+| CC121 | Reset all controllers: bend centre, mod wheel 0, sustain up (held keys are kept). |
+
+Out-of-range data bytes are clamped; all other messages are ignored.
+
 ## Known limitations
 
-See the project hand-over notes: no moon/planet MIDI mapping beyond root transposition, orbit time is not
-persisted, the editor is not tested with real mouse events (only the drag maths and hit testing).
+See the project hand-over notes: MIDI is limited to root transposition and the performance controls above (no per-moon or
+per-planet mapping, no MIDI learn, no aftertouch/channel handling), the editor shows no performance feedback, the editor is not tested with real mouse events (only the drag maths and hit testing).

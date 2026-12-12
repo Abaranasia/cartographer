@@ -6,6 +6,7 @@ add_executable(CartographerPluginTests
   test_plugin_params.cpp
   test_plugin_state.cpp
   test_plugin_audio.cpp
+  test_plugin_midi.cpp
   test_plugin_editor.cpp
   test_plugin_presets.cpp)
 target_include_directories(CartographerPluginTests PRIVATE

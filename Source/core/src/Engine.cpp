@@ -11,6 +11,20 @@ constexpr double kModeFadeSec = 6.0;
 constexpr double kParamModeFadeSec = 3.0;
 
 double degToRad(double d) { return d * kPi / 180.0; }
+
+constexpr double kBendSmoothSec = 0.03;
+constexpr double kModSmoothSec = 0.05;
+
+// Adds a non-negative offset to a parameter, capped at `ceiling`; never pulls a value that is already above the
+// ceiling down.
+double addOffset(double base, double offset, double ceiling) { return std::max(base, std::min(base + offset, ceiling)); }
+
+// One-pole step that lands exactly on the target once it is close, so a released control is exactly neutral.
+double glide(double value, double target, double coeff)
+{
+    value += (target - value) * coeff;
+    return std::fabs(target - value) < 1e-7 ? target : value;
+}
 } // namespace
 
 const char* Engine::alignmentName(int type) noexcept
@@ -55,7 +69,12 @@ void Engine::reset()
     gainEndL_.fill(0.0);
     gainEndR_.fill(0.0);
     held_.fill(0);
+    heldVelocity_.fill(1.0f);
     heldCount_ = 0;
+    sessionVelocity_ = 1.0;
+    sustainDown_ = sustainLatched_ = false;
+    bendTarget_ = bendSemis_ = 0.0;
+    modTarget_ = modSmooth_ = 0.0;
     transposeSemis_ = transposeTarget_ = 0.0;
     gate_ = gatePrev_ = 1.0;
     seeded_ = false;
@@ -123,21 +142,31 @@ void Engine::publishOrbitClock() noexcept
     telemetry_.orbitClockSeq.store(seq + 2, std::memory_order_release);
 }
 
-void Engine::noteOn(int note, float /*velocity*/) noexcept
+void Engine::removeHeldAt(int index) noexcept
+{
+    for (int j = index; j + 1 < heldCount_; ++j) {
+        held_[static_cast<std::size_t>(j)] = held_[static_cast<std::size_t>(j + 1)];
+        heldVelocity_[static_cast<std::size_t>(j)] = heldVelocity_[static_cast<std::size_t>(j + 1)];
+    }
+    --heldCount_;
+}
+
+void Engine::noteOn(int note, float velocity) noexcept
 {
     note = std::clamp(note, 0, 127);
+    const auto vel = static_cast<float>(sanitize(static_cast<double>(velocity), 0.0, 1.0, 1.0));
     // Move an already held note to the top of the stack.
     for (int i = 0; i < heldCount_; ++i)
         if (held_[static_cast<std::size_t>(i)] == note) {
-            for (int j = i; j + 1 < heldCount_; ++j) held_[static_cast<std::size_t>(j)] = held_[static_cast<std::size_t>(j + 1)];
-            --heldCount_;
+            removeHeldAt(i);
             break;
         }
-    if (heldCount_ >= static_cast<int>(held_.size())) {
-        for (int j = 0; j + 1 < heldCount_; ++j) held_[static_cast<std::size_t>(j)] = held_[static_cast<std::size_t>(j + 1)];
-        --heldCount_;
-    }
-    held_[static_cast<std::size_t>(heldCount_++)] = note;
+    if (heldCount_ >= static_cast<int>(held_.size())) removeHeldAt(0);
+    held_[static_cast<std::size_t>(heldCount_)] = note;
+    heldVelocity_[static_cast<std::size_t>(heldCount_)] = vel;
+    ++heldCount_;
+    sessionVelocity_ = static_cast<double>(vel);
+    if (sustainDown_) sustainLatched_ = true;
     // C4 (60) leaves the system at the Root parameter.
     transposeTarget_ = std::clamp(static_cast<double>(note) - 60.0, -36.0, 36.0);
 }
@@ -146,20 +175,66 @@ void Engine::noteOff(int note) noexcept
 {
     for (int i = 0; i < heldCount_; ++i)
         if (held_[static_cast<std::size_t>(i)] == note) {
-            for (int j = i; j + 1 < heldCount_; ++j) held_[static_cast<std::size_t>(j)] = held_[static_cast<std::size_t>(j + 1)];
-            --heldCount_;
+            removeHeldAt(i);
+            if (sustainDown_) sustainLatched_ = true; // released under the pedal: the gate stays open
             break;
         }
     // Releasing keys falls back to the most recent still-held note; the last release keeps the root.
-    if (heldCount_ > 0) transposeTarget_ = std::clamp(static_cast<double>(held_[static_cast<std::size_t>(heldCount_ - 1)]) - 60.0, -36.0, 36.0);
+    if (heldCount_ > 0) {
+        const auto top = static_cast<std::size_t>(heldCount_ - 1);
+        transposeTarget_ = std::clamp(static_cast<double>(held_[top]) - 60.0, -36.0, 36.0);
+        sessionVelocity_ = static_cast<double>(heldVelocity_[top]);
+    }
 }
 
-void Engine::allNotesOff() noexcept { heldCount_ = 0; }
+void Engine::allNotesOff() noexcept
+{
+    heldCount_ = 0;
+    sustainLatched_ = false;
+}
+
+void Engine::pitchBend(int value14) noexcept
+{
+    const int v = std::clamp(value14, 0, 16383);
+    const double norm = v >= 8192 ? (v - 8192) / 8191.0 : (v - 8192) / 8192.0; // exactly -1 .. +1
+    bendTarget_ = norm * kPitchBendRangeSemitones;
+}
+
+void Engine::controlChange(int controller, int value) noexcept
+{
+    const int v = std::clamp(value, 0, 127);
+    switch (controller) {
+        case 1: modTarget_ = v / 127.0; break;
+        case 64:
+            if (v >= 64) {
+                sustainDown_ = true;
+            } else {
+                sustainDown_ = false;
+                sustainLatched_ = false;
+            }
+            break;
+        case 120: // all sound off
+        case 123: allNotesOff(); break;
+        case 121: // reset all controllers (held keys and the transposition are not controllers)
+            bendTarget_ = 0.0;
+            modTarget_ = 0.0;
+            sustainDown_ = false;
+            sustainLatched_ = false;
+            break;
+        default: break;
+    }
+}
+
+double Engine::gateTarget(const EngineParams& p) const noexcept
+{
+    if (p.droneAlwaysOn) return 1.0;
+    return (heldCount_ > 0 || sustainLatched_) ? velocityToGate(sessionVelocity_) : 0.0;
+}
 
 double Engine::rootWithTransposeHz(const EngineParams& p) const noexcept
 {
     const double root = sanitize(p.rootHz, 20.0, 2000.0, 110.0);
-    return root * std::exp2(transposeSemis_ / 12.0);
+    return root * std::exp2((transposeSemis_ + bendSemis_) / 12.0);
 }
 
 void Engine::applySeed(int seed) noexcept
@@ -208,7 +283,7 @@ void Engine::render(const EngineParams& p, float* left, float* right, int n) noe
     }
     if (first) {
         // First block: start with the drone gate already where it belongs (no fade from a wrong state).
-        gate_ = gatePrev_ = (p.droneAlwaysOn || heldCount_ > 0) ? 1.0 : 0.0;
+        gate_ = gatePrev_ = gateTarget(p);
     }
     if (p.forceAlignment && !prevForce_) detector_.force();
     prevForce_ = p.forceAlignment;
@@ -234,15 +309,22 @@ void Engine::controlChunk(const EngineParams& p) noexcept
     time_ += dt;
     const double timeScale = sanitize(p.timeScale, 0.0, 16.0, 1.0);
 
-    solar_.update(dt, p.solarActivity);
+    // Performance controls: smoothed here, once per chunk, so MIDI events (which only store targets) take effect on
+    // the global control grid. The mod wheel adds to the parameters inside the engine; it never writes them.
+    bendSemis_ = glide(bendSemis_, bendTarget_, 1.0 - std::exp(-dt / kBendSmoothSec));
+    modSmooth_ = glide(modSmooth_, modTarget_, 1.0 - std::exp(-dt / kModSmoothSec));
+    const double solarEff = addOffset(sanitize(p.solarActivity, 0.0, 1.0, 0.0), kModSolarDepth * modSmooth_, 1.0);
+    const double gravityEff = addOffset(sanitize(p.gravity, 0.0, 2.0, 0.0), kModGravityDepth * modSmooth_, 1.0);
+
+    solar_.update(dt, solarEff);
     xf_.advance(dt);
 
     // MIDI root transposition (glides) and the drone gate.
     transposeSemis_ += (transposeTarget_ - transposeSemis_) * (1.0 - std::exp(-dt / 0.25));
-    const double gateTarget = (p.droneAlwaysOn || heldCount_ > 0) ? 1.0 : 0.0;
+    const double gateGoal = gateTarget(p);
     gatePrev_ = gate_;
-    gate_ += (gateTarget - gate_) * (1.0 - std::exp(-dt / 0.8));
-    if (std::fabs(gateTarget - gate_) < 1e-6) gate_ = gateTarget;
+    gate_ += (gateGoal - gate_) * (1.0 - std::exp(-dt / 0.8));
+    if (std::fabs(gateGoal - gate_) < 1e-6) gate_ = gateGoal;
 
     const double rootHz = rootWithTransposeHz(p);
     const double snap = sanitize(p.snap, 0.0, 1.0, 1.0);
@@ -274,7 +356,7 @@ void Engine::controlChunk(const EngineParams& p) noexcept
     }
 
     GravityEffect gfx[kMaxPlanets];
-    computeGravity(bodies, kMaxPlanets, p.gravity, gfx);
+    computeGravity(bodies, kMaxPlanets, gravityEff, gfx);
 
     // Alignment: rare conjunctions/oppositions transform the harmony.
     {
@@ -395,6 +477,11 @@ void Engine::controlChunk(const EngineParams& p) noexcept
     telemetry_.solarFlare.store(static_cast<float>(flare), std::memory_order_relaxed);
     telemetry_.flareCount.store(static_cast<std::uint32_t>(solar_.flareCount()), std::memory_order_relaxed);
     telemetry_.timeSec.store(time_, std::memory_order_relaxed);
+    telemetry_.droneGate.store(static_cast<float>(gate_), std::memory_order_relaxed);
+    telemetry_.performanceBendSemitones.store(static_cast<float>(bendSemis_), std::memory_order_relaxed);
+    telemetry_.performanceModWheel.store(static_cast<float>(modSmooth_), std::memory_order_relaxed);
+    telemetry_.performanceSolarActivity.store(static_cast<float>(solarEff), std::memory_order_relaxed);
+    telemetry_.performanceGravity.store(static_cast<float>(gravityEff), std::memory_order_relaxed);
     publishOrbitClock();
 }
 

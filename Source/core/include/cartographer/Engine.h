@@ -7,6 +7,7 @@
 //   -> bus mix -> master stage (reverb, gain, limiter)
 #include <cartographer/AlignmentDetector.h>
 #include <cartographer/BellBank.h>
+#include <cartographer/Dsp.h>
 #include <cartographer/DroneVoice.h>
 #include <cartographer/GrainCloud.h>
 #include <cartographer/GravityField.h>
@@ -36,6 +37,21 @@ inline constexpr double kMaxEccentricity = 0.9;
 // orbital state (the position of a planet is its phase parameter plus this advance). It is accumulated from the
 // radius and time-scale history, so it is stored exactly as doubles rather than rebuilt from an elapsed time.
 using OrbitClock = std::array<double, kMaxPlanets>;
+
+// Performance MIDI controls (all transient, never written to parameters or saved state).
+// Pitch bend: standard +-2 semitones over the 14-bit wheel; it adds to the note transposition before the pitch
+// mapping, so the whole system (drones, moon notes, alignment chords) moves together and snapped intervals are kept.
+inline constexpr double kPitchBendRangeSemitones = 2.0;
+// Mod wheel (CC1, 0..1): additive offsets on top of the Solar Activity and Gravity parameters, at full wheel.
+inline constexpr double kModSolarDepth = 0.6;
+inline constexpr double kModGravityDepth = 0.5;
+// Velocity -> drone gate level of a held-note session: floor + (1 - floor) * velocity, so a note is never silent and
+// never louder than the drone level itself. Only used when Drone Always On is off.
+inline constexpr double kVelocityFloor = 0.3;
+inline double velocityToGate(double velocity) noexcept
+{
+    return kVelocityFloor + (1.0 - kVelocityFloor) * sanitize(velocity, 0.0, 1.0, 1.0);
+}
 
 // Periapsis direction of planet i (radians): planets are fanned out by the golden angle so that circular
 // and elliptical orbits do not all point the same way. The editor uses the same value for drag inversion.
@@ -100,6 +116,11 @@ struct EngineTelemetry {
     std::atomic<float> peakL{0.0f}; // decaying output peak meters
     std::atomic<float> peakR{0.0f};
     std::atomic<double> timeSec{0.0};
+    std::atomic<float> droneGate{0.0f};                // current drone gate level (0 closed .. 1 open)
+    std::atomic<float> performanceBendSemitones{0.0f}; // smoothed pitch bend
+    std::atomic<float> performanceModWheel{0.0f};      // smoothed mod wheel, 0..1
+    std::atomic<float> performanceSolarActivity{0.0f}; // Solar Activity as used by the engine (parameter + mod wheel)
+    std::atomic<float> performanceGravity{0.0f};       // Gravity as used by the engine (parameter + mod wheel)
     // Orbit clock published for state saving. Guarded by a sequence counter (odd while the audio thread writes).
     std::atomic<std::uint32_t> orbitClockSeq{0};
     std::atomic<double> orbitClock[kMaxPlanets] = {};
@@ -119,6 +140,13 @@ public:
     void noteOn(int note, float velocity) noexcept;
     void noteOff(int note) noexcept;
     void allNotesOff() noexcept;
+    // Performance controls (omni-channel; the caller passes raw data). pitchBend takes the 14-bit wheel value
+    // (0..16383, 8192 = centre). controlChange handles CC1 (mod wheel), CC64 (sustain, >= 64 = down), CC120/CC123
+    // (all sound/notes off) and CC121 (reset all controllers); other controllers are ignored. Out-of-range data is
+    // clamped. Like note events these only store targets: the engine reads them on the 32-sample control grid, so
+    // the output does not depend on where inside a chunk (or a host block) an event arrives.
+    void pitchBend(int value14) noexcept;
+    void controlChange(int controller, int value) noexcept;
 
     // Overwrites left/right with n samples. Output is finite and within [-1, 1]. Real-time safe.
     void render(const EngineParams& p, float* left, float* right, int n) noexcept;
@@ -150,6 +178,8 @@ private:
     void renderSpan(const EngineParams& p, float* left, float* right, int pos, int m) noexcept;
     void triggerAlignmentChord(const EngineParams& p, int newMode) noexcept;
     double rootWithTransposeHz(const EngineParams& p) const noexcept;
+    double gateTarget(const EngineParams& p) const noexcept;
+    void removeHeldAt(int index) noexcept;
 
     double sr_ = 48000.0;
     bool prepared_ = false;
@@ -182,7 +212,13 @@ private:
 
     // MIDI
     std::array<int, 16> held_{};
+    std::array<float, 16> heldVelocity_{}; // parallel to held_
     int heldCount_ = 0;
+    double sessionVelocity_ = 1.0;  // velocity of the newest held key (kept while the gate is sustained)
+    bool sustainDown_ = false;      // CC64 state
+    bool sustainLatched_ = false;   // a key was played or released under the pedal: keep the gate open
+    double bendTarget_ = 0.0, bendSemis_ = 0.0;
+    double modTarget_ = 0.0, modSmooth_ = 0.0;
     double transposeSemis_ = 0.0;
     double transposeTarget_ = 0.0;
     double gate_ = 1.0;
