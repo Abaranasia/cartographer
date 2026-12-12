@@ -7,6 +7,7 @@
 #include <atomic>
 
 #include "ParameterLayout.h"
+#include "PresetManager.h"
 
 class CartographerAudioProcessor : public juce::AudioProcessor {
 public:
@@ -35,6 +36,8 @@ public:
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState& getValueTreeState() noexcept { return apvts_; }
+    // Preset browser backend (message thread only). The current preset name lives in the APVTS state.
+    cartographer::plugin::PresetManager& getPresetManager() noexcept { return presetManager_; }
     // Lock-free engine snapshot for the editor (relaxed atomics written by the audio thread).
     const cartographer::EngineTelemetry& getTelemetry() const noexcept { return engine_.telemetry(); }
 
@@ -52,6 +55,7 @@ private:
     };
 
     juce::AudioProcessorValueTreeState apvts_;
+    cartographer::plugin::PresetManager presetManager_;
     std::array<PlanetPointers, cartographer::plugin::kNumPlanets> planets_{};
     std::atomic<float>* root_ = nullptr;
     std::atomic<float>* scaleMode_ = nullptr;

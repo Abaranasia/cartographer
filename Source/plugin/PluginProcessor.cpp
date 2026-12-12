@@ -13,7 +13,8 @@ const juce::Identifier kSchemaVersionKey{"schemaVersion"};
 
 CartographerAudioProcessor::CartographerAudioProcessor()
     : juce::AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts_(*this, nullptr, "CartographerState", cp::createParameterLayout())
+      apvts_(*this, nullptr, "CartographerState", cp::createParameterLayout()),
+      presetManager_(apvts_, cp::PresetManager::defaultUserDirectory())
 {
     auto raw = [this](const char* id) { return apvts_.getRawParameterValue(id); };
     root_ = raw(cp::kRootId);
