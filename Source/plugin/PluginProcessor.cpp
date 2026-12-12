@@ -145,7 +145,8 @@ void CartographerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     float* left = buffer.getWritePointer(0);
     float* right = buffer.getWritePointer(1);
 
-    // Render in segments split at the MIDI event positions so note changes land sample-accurately.
+    // Render in segments split at the MIDI event positions. The engine stores each event and applies it on its
+    // 32-sample control grid, so the result is independent of the host block size. Omni: the channel is ignored.
     int pos = 0;
     for (const auto meta : midi) {
         const int t = std::clamp(meta.samplePosition, pos, numSamples);
@@ -158,8 +159,10 @@ void CartographerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
             engine_.noteOn(msg.getNoteNumber(), msg.getFloatVelocity());
         else if (msg.isNoteOff())
             engine_.noteOff(msg.getNoteNumber());
-        else if (msg.isAllNotesOff() || msg.isAllSoundOff())
-            engine_.allNotesOff();
+        else if (msg.isPitchWheel())
+            engine_.pitchBend(msg.getPitchWheelValue());
+        else if (msg.isController())
+            engine_.controlChange(msg.getControllerNumber(), msg.getControllerValue()); // CC1, 64, 120-123; others ignored
     }
     if (pos < numSamples) engine_.render(params, left + pos, right + pos, numSamples - pos);
     midi.clear();
