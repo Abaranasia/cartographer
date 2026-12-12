@@ -1,0 +1,78 @@
+# openspec/config.yaml - SDD project config for Cartographer
+schema: spec-driven
+strict_tdd: true
+
+context: |
+  Cartographer: JUCE/C++17 generative ambient synth (VST3 + Standalone). Star chart of up to 6 planets = drone voices.
+  Stack: C++17, CMake 3.25+, JUCE 9.0.0 (pinned fetch, plugin only), Catch2 v3.8.1 (pinned), MSVC / Visual Studio 18 2026.
+  Architecture: Source/core (cartographer_core, JUCE-free, real-time safe) + Source/plugin (only place that may use JUCE).
+  Layout: tests/ (core Catch2), tests/plugin/ (opt-in plugin tests), cmake/ (warnings, JUCE pin, no-JUCE guard).
+  Conventions mirror sibling project Ethernauta (never modify sibling projects). See AGENTS.md and README.md.
+  Note: main holds only README.md; the source tree lives on the feat/* branches (initial-synth -> preset-browser chain).
+
+testing:
+  strict_tdd: true
+  runner: Catch2 v3.8.1 via ctest
+  layers:
+    unit: true            # tests/ (core, incl. 10 s offline render and core_links_no_juce guard)
+    integration: true     # tests/plugin/ (real processor, params, state, audio, editor; needs CARTOGRAPHER_BUILD_PLUGIN=ON)
+    e2e: false
+  coverage: false
+  linter: false           # warnings-as-errors via cartographer_set_warnings is the only static gate
+  type_checker: false
+  formatter: false
+  commands:
+    core:
+      configure: 'cmake -S . -B build -G "Visual Studio 18 2026"'
+      build: 'cmake --build build --config Release'
+      test: 'ctest --test-dir build -C Release --output-on-failure'
+      targets: [cartographer_tests]
+    plugin:
+      configure: 'cmake -S . -B build-plugin -G "Visual Studio 18 2026" -DCARTOGRAPHER_BUILD_PLUGIN=ON'
+      build: 'cmake --build build-plugin --config Release'
+      test: 'ctest --test-dir build-plugin -C Release --output-on-failure'
+      targets: [cartographer_plugin, cartographer_plugin_tests, cartographer_tests]
+  notes:
+    - Prefer Release for test runs; Debug engine tests render many seconds of audio and are slow.
+    - Offline Catch2 override - -DFETCHCONTENT_SOURCE_DIR_CATCH2=<checkout> or -DCARTOGRAPHER_USE_SYSTEM_CATCH2=ON.
+
+rules:
+  proposal:
+    - Include rollback plan for risky changes
+    - State whether a change touches Source/core, Source/plugin, or both
+  specs:
+    - Use Given/When/Then for scenarios
+    - Use RFC 2119 keywords (MUST, SHALL, SHOULD, MAY)
+    - Cover determinism (same params -> bit-identical output for any host block size) where audio output is affected
+  design:
+    - Document architecture decisions with rationale
+    - Keep JUCE out of Source/core; JUCE usage is confined to Source/plugin
+    - Audio thread publishes EngineTelemetry via relaxed atomics; the editor only reads telemetry and the APVTS
+  tasks:
+    - Group by phase, use hierarchical numbering
+    - Keep tasks completable in one session
+    - Core work - failing test in tests/ first, then implementation
+  apply:
+    tdd: true
+    test_command: 'ctest --test-dir build -C Release --output-on-failure'
+    guidelines:
+      - Strict TDD for the core: write the failing test first, then implement
+      - Core process paths MUST NOT allocate, lock, do file IO, or throw; allocate only in prepare()
+      - All randomness goes through cartographer::Rng seeded from the Seed parameter
+      - Control work runs on the global 32-sample grid (see Engine) so output is independent of host block size
+      - Parameter IDs are stable lowercase strings; never rename or reorder released IDs, append new ones with a new version hint
+      - Plugin identity (manufacturer Cart, plugin Crtg, bundle id) is frozen
+      - Warnings are errors for first-party code (cartographer_set_warnings)
+      - English only in code, comments and UI
+  verify:
+    test_command: 'ctest --test-dir build -C Release --output-on-failure'
+    build_command: 'cmake --build build --config Release'
+    plugin_build_command: 'cmake --build build-plugin --config Release'
+    plugin_test_command: 'ctest --test-dir build-plugin -C Release --output-on-failure'
+    coverage_threshold: 0
+  archive:
+    - Warn before merging destructive deltas
+
+delivery:
+  strategy: single-pr-default
+  review_budget_changed_lines: 800

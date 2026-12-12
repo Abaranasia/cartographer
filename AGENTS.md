@@ -16,3 +16,10 @@ project Ethernauta (do not modify sibling projects).
 - The audio thread publishes `EngineTelemetry` (relaxed atomics); the editor only reads those and the APVTS.
 - Warnings are errors for first-party code (`cartographer_set_warnings`). English only in code, comments and UI.
 - Core tests run fast in Release; Debug builds of the engine tests are slow (many seconds of audio rendered).
+
+## OpenSpec workflow
+
+- New features and non-trivial changes are spec-driven: start them with `/sdd-new <change-name>`. Artifacts live in
+  `openspec/changes/<change-name>/` (proposal, specs, design, tasks) and are archived into `openspec/specs/` when done.
+- Project context, test commands and rules for the SDD phases are in `openspec/config.yaml`. Strict TDD stays on.
+- Planned work is tracked in `openspec/ROADMAP.md`; update it when an item starts, ships or is dropped.
