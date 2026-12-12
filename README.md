@@ -71,7 +71,12 @@ Per planet `pN_*` for N = 1..6: `enable`, `radius` (0.1-0.55, semi-major axis), 
 
 State is the APVTS tree plus a `schemaVersion` property; planet positions are the radius/phase parameters, so they persist
 and automate. The current preset name is stored as an extra `presetName` property (old states without it load fine; the
-schema version stays 1). Orbit advance (time since start) is not persisted: orbits restart on load.
+schema version stays 1). The orbit clock (each planet's orbital advance in turns) is saved as an additive `orbitClock`
+property (six 16-digit hex words, the exact bit patterns of the doubles) and restored on load, so planets resume at
+the same positions and rendering after a restore is deterministic. It is applied by the audio thread at the next
+32-sample control tick. States without the property, or with a corrupt one, start the orbits at 0; presets never
+change it. Other time-dependent state (moon phases and note walks, solar activity walk, alignment cooldown, voice and
+reverb tails) is not persisted: it re-seeds from the Seed parameter on load.
 
 ## Editor
 

@@ -553,3 +553,194 @@ TEST_CASE("Engine telemetry is published", "[engine][telemetry]")
     CHECK(std::hypot(t.planetX[1].load(), t.planetY[1].load()) == Catch::Approx(t.planetR[1].load()).margin(1e-4));
     CHECK(std::string(Engine::alignmentName(1)) == "Conjunction");
 }
+
+// ---- Orbit clock (persisted orbital advance) -------------------------------------------------------------
+
+namespace {
+bool sameClock(const OrbitClock& a, const OrbitClock& b)
+{
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (a[i] != b[i]) return false; // exact: the clock is restored bit for bit
+    return true;
+}
+
+void renderControlTicks(Engine& e, const EngineParams& p, int ticks, int block)
+{
+    Out sink;
+    append(e, p, sink, ticks * kControlBlock, block);
+}
+} // namespace
+
+TEST_CASE("Engine orbit clock: a fresh engine reads all zeros", "[engine][orbitclock]")
+{
+    Engine e;
+    e.prepare(48000.0);
+    OrbitClock c;
+    c.fill(0.5);
+    REQUIRE(e.getOrbitClock(c));
+    for (double v : c) CHECK(v == 0.0);
+}
+
+TEST_CASE("Engine orbit clock: a restored engine resumes at the same planet positions", "[engine][orbitclock]")
+{
+    const double sr = 48000.0;
+    const auto p = richParams();
+    for (int block : {1, 7, 32, 100, 512, 2048}) {
+        INFO("block " << block);
+        Engine a;
+        a.prepare(sr);
+        renderControlTicks(a, p, 1500, 512);
+        OrbitClock saved{};
+        REQUIRE(a.getOrbitClock(saved));
+        bool anyAdvanced = false;
+        for (double v : saved) anyAdvanced = anyAdvanced || v > 0.0;
+        REQUIRE(anyAdvanced); // not vacuous
+
+        Engine b;
+        b.prepare(sr);
+        b.setOrbitClock(saved);
+        // Both engines advance 10 more control ticks; B is split into the block size under test.
+        renderControlTicks(a, p, 10, 512);
+        renderControlTicks(b, p, 10, block);
+        const auto& ta = a.telemetry();
+        const auto& tb = b.telemetry();
+        for (int i = 0; i < kMaxPlanets; ++i) {
+            CHECK(tb.planetAdvanceTurns[i].load() == ta.planetAdvanceTurns[i].load());
+            CHECK(tb.planetX[i].load() == ta.planetX[i].load());
+            CHECK(tb.planetY[i].load() == ta.planetY[i].load());
+            CHECK(tb.planetAngle[i].load() == ta.planetAngle[i].load());
+        }
+        OrbitClock ca{}, cb{};
+        REQUIRE(a.getOrbitClock(ca));
+        REQUIRE(b.getOrbitClock(cb));
+        CHECK(sameClock(ca, cb));
+    }
+}
+
+TEST_CASE("Engine orbit clock: rendering after a restore is bit-identical for any host block size", "[engine][orbitclock]")
+{
+    const double sr = 48000.0;
+    const auto p = richParams();
+    Engine a;
+    a.prepare(sr);
+    renderControlTicks(a, p, 777, 512);
+    OrbitClock saved{};
+    REQUIRE(a.getOrbitClock(saved));
+
+    Out ref;
+    {
+        Engine r;
+        r.prepare(sr);
+        r.setOrbitClock(saved);
+        append(r, p, ref, 20000, 512);
+    }
+    for (int block : {1, 13, 64, 333, 4096}) {
+        INFO("block " << block);
+        Engine b;
+        b.prepare(sr);
+        b.setOrbitClock(saved);
+        Out o;
+        append(b, p, o, 20000, block);
+        CHECK(o.l == ref.l);
+        CHECK(o.r == ref.r);
+    }
+    // The clock really matters: an engine without it sounds different.
+    Engine z;
+    z.prepare(sr);
+    Out zero;
+    append(z, p, zero, 20000, 512);
+    CHECK(zero.l != ref.l);
+}
+
+TEST_CASE("Engine orbit clock: a request is applied at the next control-grid boundary", "[engine][orbitclock]")
+{
+    const double sr = 48000.0;
+    const auto p = richParams();
+    OrbitClock target{};
+    for (std::size_t i = 0; i < target.size(); ++i) target[i] = 0.1 + 0.1 * static_cast<double>(i);
+
+    Engine ref;
+    ref.prepare(sr);
+    ref.setOrbitClock(target);
+    renderControlTicks(ref, p, 1, 32); // applied, then one tick advanced
+    OrbitClock expected{};
+    REQUIRE(ref.getOrbitClock(expected));
+
+    Engine e;
+    e.prepare(sr);
+    Out sink;
+    append(e, p, sink, 10, 10); // mid-chunk
+    e.setOrbitClock(target);
+    OrbitClock pending{};
+    REQUIRE(e.getOrbitClock(pending));
+    CHECK(sameClock(pending, target)); // an unapplied request is what a state save must see
+    append(e, p, sink, 22, 22); // completes the running chunk: the old clock keeps advancing
+    OrbitClock mid{};
+    REQUIRE(e.getOrbitClock(mid));
+    CHECK(sameClock(mid, target)); // still pending
+    append(e, p, sink, 32, 32); // next boundary: applied, then one tick advanced
+    OrbitClock after{};
+    REQUIRE(e.getOrbitClock(after));
+    CHECK(sameClock(after, expected));
+}
+
+TEST_CASE("Engine orbit clock: a request made before prepare survives it", "[engine][orbitclock]")
+{
+    const double sr = 48000.0;
+    const auto p = richParams();
+    OrbitClock target{};
+    target.fill(0.25);
+    Engine e;
+    e.setOrbitClock(target);
+    e.prepare(sr); // prepare() resets the engine but must keep the pending request
+    renderControlTicks(e, p, 1, 32);
+    Engine ref;
+    ref.prepare(sr);
+    ref.setOrbitClock(target);
+    renderControlTicks(ref, p, 1, 32);
+    OrbitClock a{}, b{};
+    REQUIRE(e.getOrbitClock(a));
+    REQUIRE(ref.getOrbitClock(b));
+    CHECK(sameClock(a, b));
+    CHECK(a[0] > 0.25);
+}
+
+TEST_CASE("Engine orbit clock: invalid values are sanitised", "[engine][orbitclock]")
+{
+    const double sr = 48000.0;
+    auto p = richParams();
+    p.timeScale = 0.0f; // frozen orbits: the sanitised clock is read back unchanged
+    OrbitClock bad{};
+    bad[0] = std::numeric_limits<double>::quiet_NaN();
+    bad[1] = std::numeric_limits<double>::infinity();
+    bad[2] = -0.25;
+    bad[3] = 1.75;
+    bad[4] = 0.5;
+    bad[5] = -std::numeric_limits<double>::infinity();
+    Engine e;
+    e.prepare(sr);
+    e.setOrbitClock(bad);
+    Out o;
+    append(e, p, o, 4096, 512);
+    CHECK(testutil::allFinite(o.l));
+    OrbitClock c{};
+    REQUIRE(e.getOrbitClock(c));
+    CHECK(c[0] == 0.0);
+    CHECK(c[1] == 0.0);
+    CHECK(c[2] == Catch::Approx(0.75));
+    CHECK(c[3] == Catch::Approx(0.75));
+    CHECK(c[4] == 0.5);
+    CHECK(c[5] == 0.0);
+}
+
+TEST_CASE("Engine orbit clock: reset returns the clock to zero", "[engine][orbitclock]")
+{
+    Engine e;
+    e.prepare(48000.0);
+    const auto p = richParams();
+    renderControlTicks(e, p, 100, 512);
+    e.reset();
+    OrbitClock c{};
+    REQUIRE(e.getOrbitClock(c));
+    for (double v : c) CHECK(v == 0.0);
+}
