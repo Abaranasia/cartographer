@@ -1,0 +1,33 @@
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+*.ipch
+*.aps
+
+# Build output
+build/
+build-plugin*/
+out/
+**/x64/
+**/Win32/
+**/Debug/
+**/Release/
+*.obj
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.vst3
+*.lib
+*.exp
+
+# Agent tooling caches
+.atl/
+.codegraph/
+
+# OS
+Thumbs.db
+.DS_Store

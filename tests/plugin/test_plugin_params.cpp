@@ -1,0 +1,117 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cartographer/Scales.h>
+
+#include "PluginTestUtils.h"
+
+#include <algorithm>
+#include <set>
+
+using namespace plugintest;
+namespace cp = cartographer::plugin;
+
+TEST_CASE("Parameter IDs are the frozen contract, in order", "[plugin][params]")
+{
+    CartographerAudioProcessor p;
+    const auto expected = allExpectedIds(cp::kNumPlanets);
+    const auto& params = p.getParameters();
+    REQUIRE(params.size() == static_cast<int>(expected.size()));
+    CHECK(expected.size() == 54);
+    for (int i = 0; i < params.size(); ++i) {
+        auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*>(params[i]);
+        REQUIRE(withId != nullptr);
+        INFO("index " << i);
+        CHECK(withId->paramID.toStdString() == expected[static_cast<std::size_t>(i)]);
+    }
+}
+
+TEST_CASE("IDs are lowercase, unique and versioned", "[plugin][params]")
+{
+    CartographerAudioProcessor p;
+    std::set<std::string> seen;
+    for (auto* base : p.getParameters()) {
+        auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*>(base);
+        REQUIRE(withId != nullptr);
+        const auto id = withId->paramID.toStdString();
+        INFO(id);
+        CHECK(id == juce::String(id).toLowerCase().toStdString());
+        CHECK(seen.insert(id).second);
+        CHECK(withId->getVersionHint() == cp::kParameterVersion);
+        CHECK(withId->getName(64).isNotEmpty());
+    }
+}
+
+TEST_CASE("Defaults and ranges", "[plugin][params]")
+{
+    CartographerAudioProcessor p;
+    CHECK(raw(p, "root") == 45.0f);
+    CHECK(raw(p, "scale_mode") == 0.0f);
+    CHECK(raw(p, "drone_always_on") == 1.0f);
+    CHECK(raw(p, "time_scale") == Catch::Approx(1.0f));
+    CHECK(raw(p, "snap") == 1.0f);
+    CHECK(raw(p, "seed") == 1.0f);
+    CHECK(raw(p, "force_alignment") == 0.0f);
+
+    auto range = [&](const char* id) { return param(p, id).getNormalisableRange(); };
+    CHECK(range("time_scale").start == Catch::Approx(0.05f));
+    CHECK(range("time_scale").end == Catch::Approx(8.0f));
+    CHECK(range("seed").end == 9999.0f);
+    CHECK(range("p3_moons").end == 2.0f);
+    CHECK(range("p1_ecc").end == Catch::Approx(0.9f));
+    CHECK(range("p1_radius").start == Catch::Approx(0.1f));
+    CHECK(range("p1_radius").end == Catch::Approx(0.55f));
+    CHECK(range("align_tolerance").start == Catch::Approx(2.0f));
+    CHECK(range("align_tolerance").end == Catch::Approx(30.0f));
+    CHECK(range("root").start == 24.0f);
+
+    for (int i = 0; i < cp::kNumPlanets; ++i) {
+        const auto& d = cp::planetDefaults(i);
+        CHECK(raw(p, planetId(i, "enable")) == (d.enabled ? 1.0f : 0.0f));
+        CHECK(raw(p, planetId(i, "radius")) == Catch::Approx(d.radius));
+        CHECK(raw(p, planetId(i, "phase")) == Catch::Approx(d.phase));
+        CHECK(raw(p, planetId(i, "ecc")) == Catch::Approx(d.ecc));
+        CHECK(raw(p, planetId(i, "moons")) == static_cast<float>(d.moons));
+    }
+}
+
+TEST_CASE("Scale Mode choices mirror the core's modes", "[plugin][params]")
+{
+    CartographerAudioProcessor p;
+    auto* choice = dynamic_cast<juce::AudioParameterChoice*>(p.getValueTreeState().getParameter("scale_mode"));
+    REQUIRE(choice != nullptr);
+    REQUIRE(choice->choices.size() == cartographer::kNumModes);
+    for (int i = 0; i < cartographer::kNumModes; ++i) CHECK(choice->choices[i].toStdString() == cartographer::modeName(i));
+}
+
+TEST_CASE("Unit conversions", "[plugin][params]")
+{
+    CHECK(cp::rootNoteToHz(45.0) == Catch::Approx(110.0));
+    CHECK(cp::rootNoteToHz(69.0) == Catch::Approx(440.0));
+    CHECK(cp::masterDbToGain(0.0f) == Catch::Approx(1.0f));
+    CHECK(cp::masterDbToGain(cp::kMasterMinDb) == 0.0f);
+    CHECK(cp::masterDbToGain(6.0f) == Catch::Approx(1.9953f).epsilon(0.001));
+}
+
+TEST_CASE("readEngineParams maps the parameters to the engine snapshot", "[plugin][params]")
+{
+    CartographerAudioProcessor p;
+    setPlain(p, "root", 57.0f);
+    setPlain(p, "scale_mode", 3.0f);
+    setPlain(p, "drone_always_on", 0.0f);
+    setPlain(p, "seed", 1234.0f);
+    setPlain(p, "master_volume", -6.0f);
+    setPlain(p, "p2_radius", 0.41f);
+    setPlain(p, "p2_moons", 2.0f);
+    setPlain(p, "p2_enable", 0.0f);
+    const auto e = p.readEngineParams();
+    CHECK(e.rootHz == Catch::Approx(220.0f));
+    CHECK(e.scaleMode == 3);
+    CHECK_FALSE(e.droneAlwaysOn);
+    CHECK(e.seed == 1234);
+    CHECK(e.masterGain == Catch::Approx(0.5012f).epsilon(0.01));
+    CHECK(e.planets[1].radius == Catch::Approx(0.41f));
+    CHECK(e.planets[1].moons == 2);
+    CHECK_FALSE(e.planets[1].enabled);
+    CHECK(e.planets[0].enabled);
+}
