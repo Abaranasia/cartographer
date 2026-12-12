@@ -15,6 +15,7 @@ inline const juce::Colour text{0xffd6def5};
 inline const juce::Colour dimText{0xff7f8bb0};
 inline const juce::Colour accent{0xff7fd6ff};
 inline const juce::Colour star{0xffffe9b0};
+inline const juce::Colour comet{0xffbff3ff}; // icy white-cyan: head, tail and periapsis flash of a comet
 inline const std::array<juce::Colour, 6> planets{juce::Colour(0xff7fd6ff), juce::Colour(0xffffb86b), juce::Colour(0xffa78bfa),
                                                   juce::Colour(0xff6ee7b7), juce::Colour(0xfff472b6), juce::Colour(0xfffde047)};
 } // namespace palette

@@ -6,11 +6,13 @@
 
 namespace cartographer::plugin {
 
+int rightPanelWidth(int editorWidth) noexcept { return std::clamp(static_cast<int>(static_cast<float>(editorWidth) * 0.36f), 330, 400); }
+
 // ---------------------------------------------------------------- Knob
 
 Knob::Knob(juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& caption)
 {
-    slider_.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 64, 16);
+    slider_.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 16);
     slider_.setPopupDisplayEnabled(false, false, nullptr);
     addAndMakeVisible(slider_);
     label_.setText(caption, juce::dontSendNotification);
@@ -303,7 +305,8 @@ CartographerEditor::CartographerEditor(CartographerAudioProcessor& p)
                           {kMoonsMixId, "Moons"},      {kGrainLevelId, "Grains"},     {kNoiseLevelId, "Noise"},
                           {kSolarActivityId, "Solar"}, {kGravityId, "Gravity"},       {kTimeScaleId, "Time"},
                           {kSnapId, "Snap"},           {kReverbMixId, "Reverb"},      {kReverbSizeId, "Size"},
-                          {kMasterVolumeId, "Master"}, {kAlignToleranceId, "Align Tol"}, {kSeedId, "Seed"}};
+                          {kMasterVolumeId, "Master"}, {kAlignToleranceId, "Align Tol"}, {kSeedId, "Seed"},
+                          {kCometRateId, "Comet Rate"}, {kCometLevelId, "Comet Lvl"}};
     for (const auto& s : specs) {
         knobs_.push_back(std::make_unique<Knob>(state, s.id, s.caption));
         addAndMakeVisible(*knobs_.back());
@@ -330,6 +333,14 @@ CartographerEditor::~CartographerEditor()
     setLookAndFeel(nullptr);
 }
 
+std::vector<juce::Rectangle<int>> CartographerEditor::knobBounds() const
+{
+    std::vector<juce::Rectangle<int>> bounds;
+    bounds.reserve(knobs_.size());
+    for (const auto& k : knobs_) bounds.push_back(k->getBounds());
+    return bounds;
+}
+
 void CartographerEditor::releaseForceAlignmentSoon()
 {
     juce::Component::SafePointer<CartographerEditor> self(this);
@@ -346,7 +357,7 @@ void CartographerEditor::releaseForceAlignmentSoon()
 void CartographerEditor::paint(juce::Graphics& g)
 {
     g.fillAll(palette::background);
-    const int panelW = std::clamp(static_cast<int>(getWidth() * 0.34f), 290, 360);
+    const int panelW = rightPanelWidth(getWidth());
     g.setColour(palette::ring.withAlpha(0.5f));
     g.drawVerticalLine(getWidth() - panelW, 8.0f, static_cast<float>(getHeight() - 8));
 }
@@ -354,7 +365,7 @@ void CartographerEditor::paint(juce::Graphics& g)
 void CartographerEditor::resized()
 {
     auto r = getLocalBounds();
-    const int panelW = std::clamp(static_cast<int>(getWidth() * 0.34f), 290, 360);
+    const int panelW = rightPanelWidth(getWidth());
     auto right = r.removeFromRight(panelW).reduced(8);
     auto left = r.reduced(6);
     presetBar_.setBounds(left.removeFromTop(26));
@@ -372,14 +383,14 @@ void CartographerEditor::resized()
 
     const int inspectorH = std::max(150, right.getHeight() - 4 * 84);
     auto grid = right.removeFromTop(right.getHeight() - inspectorH - 6);
-    const int cols = 4, rows = 4;
+    const int cols = 5, rows = 4; // 17 knobs, the level meter takes the last cell (20)
     const int cw = grid.getWidth() / cols, ch = grid.getHeight() / rows;
     for (std::size_t i = 0; i < knobs_.size(); ++i) {
         const int cx = static_cast<int>(i) % cols, cy = static_cast<int>(i) / cols;
         knobs_[i]->setBounds(grid.getX() + cx * cw, grid.getY() + cy * ch, cw, ch);
     }
     // Last grid cell: the level meter.
-    meter_.setBounds(grid.getX() + 3 * cw + cw / 2 - 10, grid.getY() + 3 * ch + 6, 20, ch - 12);
+    meter_.setBounds(grid.getX() + 4 * cw + cw / 2 - 10, grid.getY() + 3 * ch + 6, 20, ch - 12);
 
     right.removeFromTop(6);
     inspector_.setBounds(right);
