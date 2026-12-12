@@ -15,6 +15,11 @@ double degToRad(double d) { return d * kPi / 180.0; }
 constexpr double kBendSmoothSec = 0.03;
 constexpr double kModSmoothSec = 0.05;
 
+// What a comet's grain boost (0..1) adds to the texture: grains per second, scatter in semitones, output level.
+constexpr double kCometGrainDensity = 30.0;
+constexpr double kCometGrainScatter = 5.0;
+constexpr double kCometGrainLevel = 0.2;
+
 // Adds a non-negative offset to a parameter, capped at `ceiling`; never pulls a value that is already above the
 // ceiling down.
 double addOffset(double base, double offset, double ceiling) { return std::max(base, std::min(base + offset, ceiling)); }
@@ -61,6 +66,8 @@ void Engine::reset()
     master_.prepare(sr_);
     detector_.reset();
     solar_.reset();
+    comets_.reset();
+    cometBellsSounded_ = 0;
     xf_.reset(0);
     advance_.fill(0.0);
     for (auto& o : orbit_) o = OrbitState{};
@@ -241,6 +248,8 @@ void Engine::applySeed(int seed) noexcept
 {
     const auto s = static_cast<std::uint64_t>(static_cast<std::uint32_t>(seed));
     solar_.reseed(s);
+    comets_.reseed(s);
+    cometBellsSounded_ = 0;
     grains_.reseed(s);
     noise_.reseed(s);
     chordRng_.seed(Rng::mixSeed(s, 77));
@@ -375,6 +384,9 @@ void Engine::controlChunk(const EngineParams& p) noexcept
     alignFlash_ *= static_cast<float>(std::exp(-dt / 1.5));
     if (alignFlash_ < 1e-4f) alignFlash_ = 0.0f;
 
+    // The comet runs on the same grid and real-time dt; its frame is the identity unless a comet is flying.
+    const auto& cf = comets_.update(dt, timeScale, sanitize(p.cometRate, 0.0, 1.0, 0.0), sanitize(p.cometLevel, 0.0, 1.0, 0.6));
+
     const double inten = solar_.intensity();
     const double flare = solar_.flare();
     const double planetNorm = 1.0 / std::sqrt(static_cast<double>(std::max(1, enabledCount)));
@@ -385,13 +397,13 @@ void Engine::controlChunk(const EngineParams& p) noexcept
         const auto& o = orbit_[idx];
         const double e = sanitize(pp.eccentricity, 0.0, kMaxEccentricity, 0.0);
         const auto mod = modulationFor(e, o.closeness);
-        const double freq = baseFreq_[idx] * std::exp2(mod.driftSemitones / 12.0 + gfx[i].detuneCents / 1200.0);
+        const double freq = baseFreq_[idx] * std::exp2(mod.driftSemitones / 12.0 + gfx[i].detuneCents / 1200.0) * cf.freqMul;
         const double bright = std::clamp(0.3 * gfx[i].brightness + 0.6 * flare + 0.2 * inten, 0.0, 1.0);
         const double morph = std::clamp(0.15 + 0.5 * (0.5 - 0.5 * std::cos(meanAnomaly_[idx])) + 0.4 * gfx[i].brightness + 0.3 * flare, 0.0, 1.0);
         DroneParams dp;
         dp.freqHz = freq;
         dp.level = static_cast<float>(pp.enabled ? std::min(1.0, sanitize(pp.level, 0.0, 1.0, 0.0) * 0.6 * planetNorm * mod.ampScale * gfx[i].ampScale * 2.5) : 0.0);
-        dp.cutoffHz = static_cast<float>(freq * std::exp2(1.5 + 3.0 * bright + mod.cutoffOctaves));
+        dp.cutoffHz = static_cast<float>(freq * std::exp2(1.5 + 3.0 * bright + mod.cutoffOctaves + cf.cutoffOctaves));
         dp.morph = static_cast<float>(morph);
         dp.fmDepth = static_cast<float>(mod.fmDepth * 0.8);
         dp.sawBlend = static_cast<float>(0.2 + 0.4 * bright);
@@ -451,6 +463,19 @@ void Engine::controlChunk(const EngineParams& p) noexcept
         }
     }
 
+    // Comet bells: polite, they only ever take a free voice (never steal a moon or alignment chord voice), and they
+    // sound whether or not the drone gate is open. The scale degree is mapped here so the comet model stays pitch-free.
+    for (int b = 0; b < cf.bellCount; ++b) {
+        if (bells_.activeVoices() >= kMaxBellVoices) continue;
+        const auto& cb = cf.bells[static_cast<std::size_t>(b)];
+        double f = rootHz * 4.0 * degreeRatio(xf_.targetMode(), cb.degree);
+        while (f > 5000.0) f *= 0.5;
+        while (f < 80.0) f *= 2.0;
+        bells_.trigger(f, cb.velocity, cb.pan, cb.t60, cb.attack);
+        ++cometBellsSounded_;
+        telemetry_.lastCometBellHz.store(static_cast<float>(f), std::memory_order_relaxed);
+    }
+
     // Solar -> noise bed + granular texture.
     NoiseParams np;
     np.level = p.noiseLevel;
@@ -462,6 +487,12 @@ void Engine::controlChunk(const EngineParams& p) noexcept
     gp.sizeMs = static_cast<float>(220.0 - 150.0 * inten);
     gp.pitchScatterSemitones = static_cast<float>(0.5 + 9.0 * inten);
     gp.level = p.grainLevel;
+    if (cf.grainBoost > 0.0) { // the comet's tail thickens the texture; exactly nothing is added when it is idle
+        const double b = cf.grainBoost;
+        gp.density += static_cast<float>(kCometGrainDensity * b);
+        gp.pitchScatterSemitones += static_cast<float>(kCometGrainScatter * b);
+        gp.level = static_cast<float>(addOffset(static_cast<double>(gp.level), kCometGrainLevel * b, 1.0));
+    }
     grains_.setParams(gp);
     MasterParams mp;
     mp.reverbMix = p.reverbMix;
@@ -482,6 +513,14 @@ void Engine::controlChunk(const EngineParams& p) noexcept
     telemetry_.performanceModWheel.store(static_cast<float>(modSmooth_), std::memory_order_relaxed);
     telemetry_.performanceSolarActivity.store(static_cast<float>(solarEff), std::memory_order_relaxed);
     telemetry_.performanceGravity.store(static_cast<float>(gravityEff), std::memory_order_relaxed);
+    telemetry_.cometActive.store(cf.active, std::memory_order_relaxed);
+    telemetry_.cometX.store(static_cast<float>(cf.x), std::memory_order_relaxed);
+    telemetry_.cometY.store(static_cast<float>(cf.y), std::memory_order_relaxed);
+    telemetry_.cometR.store(static_cast<float>(cf.r), std::memory_order_relaxed);
+    telemetry_.cometProximity.store(static_cast<float>(cf.proximity), std::memory_order_relaxed);
+    telemetry_.cometFlash.store(static_cast<float>(cf.flash), std::memory_order_relaxed);
+    telemetry_.cometCount.store(static_cast<std::uint32_t>(comets_.cometCount()), std::memory_order_relaxed);
+    telemetry_.cometBellCount.store(cometBellsSounded_, std::memory_order_relaxed);
     publishOrbitClock();
 }
 

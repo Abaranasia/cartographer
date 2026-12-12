@@ -7,6 +7,7 @@
 //   -> bus mix -> master stage (reverb, gain, limiter)
 #include <cartographer/AlignmentDetector.h>
 #include <cartographer/BellBank.h>
+#include <cartographer/CometSystem.h>
 #include <cartographer/Dsp.h>
 #include <cartographer/DroneVoice.h>
 #include <cartographer/GrainCloud.h>
@@ -86,6 +87,8 @@ struct EngineParams {
     float alignmentToleranceDeg = 12.0f;
     int seed = 1;
     bool forceAlignment = false; // rising edge forces one alignment event
+    float cometRate = 0.0f;      // 0 = no comets (the engine is then bit-identical to one without the feature), 1 = frequent
+    float cometLevel = 0.6f;     // sweep depth, bell velocity and grain boost of a comet; 0 = silent and neutral
     std::array<PlanetParams, kMaxPlanets> planets{};
 };
 
@@ -121,6 +124,16 @@ struct EngineTelemetry {
     std::atomic<float> performanceModWheel{0.0f};      // smoothed mod wheel, 0..1
     std::atomic<float> performanceSolarActivity{0.0f}; // Solar Activity as used by the engine (parameter + mod wheel)
     std::atomic<float> performanceGravity{0.0f};       // Gravity as used by the engine (parameter + mod wheel)
+    // The comet (all zero / false while none runs).
+    std::atomic<bool> cometActive{false};
+    std::atomic<float> cometX{0.0f};
+    std::atomic<float> cometY{0.0f};
+    std::atomic<float> cometR{0.0f};
+    std::atomic<float> cometProximity{0.0f}; // 0 at the chart edge .. 1 at periapsis
+    std::atomic<float> cometFlash{0.0f};     // 1 at periapsis, decays over ~1.5 s
+    std::atomic<std::uint32_t> cometCount{0};     // comets started since the last reset / reseed
+    std::atomic<std::uint32_t> cometBellCount{0}; // comet bells that actually sounded (a full voice pool skips them)
+    std::atomic<float> lastCometBellHz{0.0f};
     // Orbit clock published for state saving. Guarded by a sequence counter (odd while the audio thread writes).
     std::atomic<std::uint32_t> orbitClockSeq{0};
     std::atomic<double> orbitClock[kMaxPlanets] = {};
@@ -204,6 +217,8 @@ private:
     ModeCrossfader xf_;
     AlignmentDetector detector_{25.0, 1.6};
     SolarActivity solar_;
+    CometSystem comets_;
+    std::uint32_t cometBellsSounded_ = 0; // comet bells that found a free voice since the last reset / reseed
     BellBank bells_;
     GrainCloud grains_;
     NoiseTexture noise_;
