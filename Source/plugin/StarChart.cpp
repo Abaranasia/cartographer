@@ -17,6 +17,15 @@ constexpr float kPi = juce::MathConstants<float>::pi;
 float discRadius(float level) { return 6.0f + 6.0f * level; }
 } // namespace
 
+juce::Point<double> StarChart::cometTailEnd(juce::Point<double> head, double x, double y, double proximity) noexcept
+{
+    const double r = std::hypot(x, y);
+    if (!(r > 1.0e-9) || !std::isfinite(r)) return head; // no defined direction
+    const double p = proximity > 0.0 ? std::min(proximity, 1.0) : 0.0;
+    const double len = 0.08 + 0.35 * p;
+    return {head.x + len * x / r, head.y + len * y / r};
+}
+
 StarChart::StarChart(CartographerAudioProcessor& p) : processor_(p)
 {
     setOpaque(true);
@@ -323,6 +332,34 @@ void StarChart::paint(juce::Graphics& g)
             g.drawEllipse(p.x - 0.055f * scale, p.y - 0.055f * scale, 0.11f * scale, 0.11f * scale, 0.6f);
             g.setColour(col.brighter(0.4f));
             g.fillEllipse(mp.x - 2.5f, mp.y - 2.5f, 5.0f, 5.0f);
+        }
+    }
+
+    // Comet: drawn only from telemetry, after the moons. Head, anti-sunward tail and a periapsis flash ring.
+    if (t.cometActive.load(std::memory_order_relaxed)) {
+        const double cx = t.cometX.load(std::memory_order_relaxed);
+        const double cy = t.cometY.load(std::memory_order_relaxed);
+        const float prox = std::clamp(t.cometProximity.load(std::memory_order_relaxed), 0.0f, 1.0f);
+        const float cflash = std::clamp(t.cometFlash.load(std::memory_order_relaxed), 0.0f, 1.0f);
+        if (std::isfinite(cx) && std::isfinite(cy)) {
+            const auto head = mapToScreen({cx, cy});
+            const auto tail = mapToScreen(cometTailEnd({cx, cy}, cx, cy, static_cast<double>(prox)));
+            g.setGradientFill(juce::ColourGradient(palette::comet.withAlpha(0.8f), head.x, head.y, palette::comet.withAlpha(0.0f), tail.x,
+                                                   tail.y, false));
+            g.drawLine({head, tail}, 2.0f + 2.0f * prox);
+            const float hr = 3.5f + 1.5f * prox;
+            g.setGradientFill(juce::ColourGradient(palette::comet.withAlpha(0.5f), head.x, head.y, palette::comet.withAlpha(0.0f),
+                                                   head.x + hr * 3.0f, head.y, true));
+            g.fillEllipse(head.x - hr * 3.0f, head.y - hr * 3.0f, hr * 6.0f, hr * 6.0f);
+            g.setColour(palette::comet);
+            g.fillEllipse(head.x - hr, head.y - hr, hr * 2.0f, hr * 2.0f);
+            g.setColour(juce::Colours::white);
+            g.fillEllipse(head.x - hr * 0.5f, head.y - hr * 0.5f, hr, hr);
+            if (cflash > 0.01f) {
+                const float fr = hr + 6.0f + 26.0f * (1.0f - cflash);
+                g.setColour(palette::comet.withAlpha(0.7f * cflash));
+                g.drawEllipse(head.x - fr, head.y - fr, fr * 2.0f, fr * 2.0f, 1.0f + 2.5f * cflash);
+            }
         }
     }
 

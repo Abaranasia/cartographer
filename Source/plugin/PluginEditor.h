@@ -16,6 +16,10 @@ using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
 using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
 using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
 
+// Width of the right-hand control panel for an editor of the given width: clamp(w * 0.36, 330, 400). Shared by
+// paint() and resized() so the divider and the layout always agree.
+int rightPanelWidth(int editorWidth) noexcept;
+
 // A rotary knob with a caption, bound to one parameter.
 class Knob : public juce::Component {
 public:
@@ -93,6 +97,8 @@ public:
 
     StarChart& starChart() noexcept { return chart_; }
     PresetBar& presetBar() noexcept { return presetBar_; }
+    // Bounds of the parameter knobs in editor coordinates (for layout tests).
+    std::vector<juce::Rectangle<int>> knobBounds() const;
 
 private:
     void releaseForceAlignmentSoon();

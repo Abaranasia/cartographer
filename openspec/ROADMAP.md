@@ -17,7 +17,7 @@ starts (link the change folder), ships (move it to Done) or is dropped.
 
 | Priority | Change name | Summary | Main constraints |
 |---|---|---|---|
-| 1 | `comets` | Rare, seeded, highly eccentric bodies that fly in from the edge and swing past the star. Near periapsis they sweep pitch and filter and trigger a bright bell or grain tail. Tail drawn in the editor. | Deterministic for a given Seed. Reuses Kepler, `Rng`, `BellBank` and `GrainCloud`. New parameters are appended with a version hint. |
+| 1 | `comets` (in review: PR1 core on `feat/comets`, PR2 plugin on `feat/comets-plugin`; spec in `openspec/changes/comets/`) | Rare, seeded, highly eccentric bodies that fly in from the edge and swing past the star. Near periapsis they sweep pitch and filter and trigger a bright bell or grain tail. Tail drawn in the editor. | Deterministic for a given Seed. Reuses Kepler, `Rng`, `BellBank` and `GrainCloud`. New parameters are appended with a version hint. |
 | 2 | `asteroid-belt` | A ring of many small bodies at one radius that produces a granular or noisy texture. The ring radius retunes it. | Reuses `GrainCloud`. Overlaps with Solar Activity, so define clearly what each controls. |
 | 3 | `gravity-well` | A black-hole-like body placed on the map that bends nearby orbits, detune and pitch toward itself. | Built on `GravityField`. The influence must stay bounded, as the current gravity model is. |
 | 4 | `sampled-sounds` | User samples that replace or feed the grain cloud and the bell bank. | Loading happens off the audio thread and is handed over lock-free; the core stays free of file IO and allocation in process paths. Samples must be stored in the project state or the sound is not reproducible. Do after 1 to 3. |

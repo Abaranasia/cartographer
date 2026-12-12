@@ -60,7 +60,7 @@ Artifacts: `build-plugin/Source/plugin/CartographerPlugin_artefacts/Release/VST3
 `C:\Program Files\Common Files\VST3` yourself. Debug builds work but the engine tests render many seconds of audio, so
 prefer Release for test runs.
 
-## Parameters (54, IDs are stable and lowercase)
+## Parameters (56, IDs are stable and lowercase)
 
 Globals: `root` (MIDI note 24-72, default A2), `scale_mode` (7 modes), `drone_always_on`, `drone_level`, `bells_level`,
 `moons_mix`, `grain_level`, `noise_level`, `solar_activity`, `gravity`, `time_scale` (0.05-8x), `snap`, `reverb_mix`,
@@ -68,6 +68,9 @@ Globals: `root` (MIDI note 24-72, default A2), `scale_mode` (7 modes), `drone_al
 
 Per planet `pN_*` for N = 1..6: `enable`, `radius` (0.1-0.55, semi-major axis), `phase` (turns, 0-1; orbital phase offset),
 `ecc` (0-0.9), `level`, `moons` (0-2).
+
+Appended after the planets (parameter version hint 2): `comet_rate` (0-1, default 0 = off) and `comet_level` (0-1,
+default 0.6). Older states and presets that lack them load with comets off.
 
 State is the APVTS tree plus a `schemaVersion` property; planet positions are the radius/phase parameters, so they persist
 and automate. The current preset name is stored as an extra `presetName` property (old states without it load fine; the
@@ -83,7 +86,21 @@ reverb tails) is not persisted: it re-seeds from the Seed parameter on load.
 Resizable (default 900x640). Star chart with rings, angle ticks, glowing star with solar-flare pulse, elliptical orbit paths,
 planets (hover highlight), moons, gravity lines (alpha follows the pull), alignment flash, current mode and last alignment
 event. Drag a planet to move it, mouse wheel over a planet for eccentricity, double-click to enable/disable. Right panel:
-mode selector, Drone Always On, Force Alignment, 15 knobs, level meter and a per-planet inspector.
+mode selector, Drone Always On, Force Alignment, 17 knobs in a 5x4 grid (the last cell is the level meter) and a per-planet
+inspector. The panel is `clamp(width * 0.36, 330, 400)` pixels wide.
+
+### Comets
+
+Rare, seeded comets cross the chart on highly eccentric orbits. **Comet Rate** sets how often one appears (0 = never,
+the default, which keeps the output bit-identical to a build without comets; the chance per second grows with the
+square of the rate) and **Comet Level** sets how strong the effect is (0 = silent). There is at most one comet at a
+time, the first appears no sooner than 10 s after start, and a pass takes 20-45 s at Time Scale 1 (shorter when Time
+Scale is higher). While it is near the star it bends the drone pitch by up to 3 semitones times Comet Level (up while
+approaching, down while leaving, none at the edges or at periapsis), opens the filter and raises the grain cloud. At
+periapsis a bright bell sounds, followed by up to three softer, lower tail bells; these never steal a voice from an
+alignment or a moon. The orbits come from the Seed, so a given Seed and parameter set always renders the same comets,
+whatever the host block size. In the editor the comet is a bright head with a tail pointing away from the star (longer
+the closer it is) and a flash ring at periapsis, drawn only from the engine telemetry.
 
 ### Presets
 

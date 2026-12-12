@@ -18,7 +18,7 @@ constexpr std::array<PlanetDefaults, kNumPlanets> kDefaults = {{
     {false, 0.50f, 0.81f, 0.05f, 0.8f, 0},
 }};
 
-juce::ParameterID pid(const std::string& id) { return juce::ParameterID{id, kParameterVersion}; }
+juce::ParameterID pid(const std::string& id, int versionHint = kParameterVersion) { return juce::ParameterID{id, versionHint}; }
 
 juce::String noteText(float v)
 {
@@ -27,10 +27,11 @@ juce::String noteText(float v)
 }
 
 void addFloat(juce::AudioProcessorValueTreeState::ParameterLayout& layout, const std::string& id, const juce::String& name,
-              float lo, float hi, float def, float interval = 0.0f, const juce::String& label = {})
+              float lo, float hi, float def, float interval = 0.0f, const juce::String& label = {},
+              int versionHint = kParameterVersion)
 {
     layout.add(std::make_unique<juce::AudioParameterFloat>(
-        pid(id), name, juce::NormalisableRange<float>(lo, hi, interval), def,
+        pid(id, versionHint), name, juce::NormalisableRange<float>(lo, hi, interval), def,
         juce::AudioParameterFloatAttributes().withLabel(label)));
 }
 } // namespace
@@ -101,6 +102,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         addFloat(layout, planetParamId(i, kPlanetLevelSuffix), name + "Level", 0.0f, 1.0f, d.level);
         layout.add(std::make_unique<juce::AudioParameterInt>(pid(planetParamId(i, kPlanetMoonsSuffix)), name + "Moons", 0, 2, d.moons));
     }
+
+    // Appended after the planet loop so existing indices and IDs never move.
+    addFloat(layout, kCometRateId, "Comet Rate", 0.0f, 1.0f, 0.0f, 0.0f, {}, kParameterVersionComets);
+    addFloat(layout, kCometLevelId, "Comet Level", 0.0f, 1.0f, 0.6f, 0.0f, {}, kParameterVersionComets);
     return layout;
 }
 

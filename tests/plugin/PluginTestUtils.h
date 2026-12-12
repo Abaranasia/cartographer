@@ -1,5 +1,7 @@
 #pragma once
 // Helpers for the plugin-layer tests. Test code only: allocation is fine here.
+#include <catch2/catch_test_macros.hpp>
+
 #include "PluginProcessor.h"
 
 #include <algorithm>
@@ -30,18 +32,24 @@ inline std::vector<std::string> expectedPlanetIds(int numPlanets)
     return ids;
 }
 
+// Appended after the planet parameters (version hint 2).
+inline std::vector<std::string> expectedCometIds() { return {"comet_rate", "comet_level"}; }
+
 inline std::vector<std::string> allExpectedIds(int numPlanets)
 {
     auto ids = expectedGlobalIds();
     const auto p = expectedPlanetIds(numPlanets);
     ids.insert(ids.end(), p.begin(), p.end());
+    const auto c = expectedCometIds();
+    ids.insert(ids.end(), c.begin(), c.end());
     return ids;
 }
 
 inline juce::RangedAudioParameter& param(CartographerAudioProcessor& p, const std::string& id)
 {
     auto* rp = dynamic_cast<juce::RangedAudioParameter*>(p.getValueTreeState().getParameter(id));
-    jassert(rp != nullptr);
+    INFO("parameter '" << id << "'");
+    REQUIRE(rp != nullptr);
     return *rp;
 }
 
@@ -54,7 +62,10 @@ inline void setPlain(CartographerAudioProcessor& p, const std::string& id, float
 
 inline float raw(CartographerAudioProcessor& p, const std::string& id)
 {
-    return p.getValueTreeState().getRawParameterValue(id)->load();
+    auto* value = p.getValueTreeState().getRawParameterValue(id);
+    INFO("parameter '" << id << "'");
+    REQUIRE(value != nullptr);
+    return value->load();
 }
 
 inline std::string planetId(int planetIndex, const char* suffix)

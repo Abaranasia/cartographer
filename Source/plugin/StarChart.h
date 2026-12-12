@@ -40,6 +40,10 @@ public:
     // Returns the planet whose disc is under the point, or -1.
     int planetAt(juce::Point<float> screen) const;
 
+    // End of a comet's tail in map units. The tail points away from the star (along (x, y) / r from the head) and
+    // is (0.08 + 0.35 * proximity) long, so it grows as the comet nears the star. Pure and finite for any input.
+    static juce::Point<double> cometTailEnd(juce::Point<double> head, double x, double y, double proximity) noexcept;
+
 private:
     void timerCallback() override;
     float paramValue(int planet, const char* suffix) const;

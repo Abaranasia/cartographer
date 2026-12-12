@@ -44,6 +44,8 @@ struct PresetDef {
     float masterDb = -3.0f;
     float alignTolerance = 12.0f;
     int seed = 1;
+    float cometRate = 0.0f;  // factory presets keep comets off
+    float cometLevel = 0.6f;
     std::array<PlanetDef, kNumPlanets> planets{};
 
     explicit PresetDef(const char* n) : name(n)
@@ -157,6 +159,8 @@ ParamValues toValues(const PresetDef& d)
         add(planetParamId(i, kPlanetLevelSuffix), p.level);
         add(planetParamId(i, kPlanetMoonsSuffix), static_cast<float>(p.moons));
     }
+    add(kCometRateId, d.cometRate);
+    add(kCometLevelId, d.cometLevel);
     return v;
 }
 
