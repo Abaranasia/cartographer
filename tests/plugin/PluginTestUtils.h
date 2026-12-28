@@ -35,8 +35,8 @@ inline std::vector<std::string> expectedPlanetIds(int numPlanets)
 // Appended after the planet parameters (version hint 2).
 inline std::vector<std::string> expectedCometIds() { return {"comet_rate", "comet_level"}; }
 
-// Appended after the comet parameters (version hint 3).
-inline std::vector<std::string> expectedBeltIds() { return {"belt_level", "belt_radius"}; }
+// Appended after the comet parameters: belt_level and belt_radius (version hint 3), then the belt-ring trio (hint 4).
+inline std::vector<std::string> expectedBeltIds() { return {"belt_level", "belt_radius", "belt_count", "belt_size", "belt_width"}; }
 
 inline std::vector<std::string> allExpectedIds(int numPlanets)
 {

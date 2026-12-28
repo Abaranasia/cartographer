@@ -41,6 +41,9 @@ TEST_CASE("State round-trips every parameter", "[plugin][state]")
     setPlain(a, "comet_level", 0.2f);
     setPlain(a, "belt_level", 0.5f);
     setPlain(a, "belt_radius", 0.2f);
+    setPlain(a, "belt_count", 16.0f);
+    setPlain(a, "belt_size", 90.0f);
+    setPlain(a, "belt_width", 0.12f);
     for (int i = 0; i < cp::kNumPlanets; ++i) {
         setPlain(a, planetId(i, "enable"), i % 2 == 0 ? 0.0f : 1.0f);
         setPlain(a, planetId(i, "radius"), 0.12f + 0.07f * static_cast<float>(i));
@@ -64,6 +67,48 @@ TEST_CASE("State round-trips every parameter", "[plugin][state]")
     CHECK(raw(b, "comet_level") == Catch::Approx(0.2f));
     CHECK(raw(b, "belt_level") == Catch::Approx(0.5f));
     CHECK(raw(b, "belt_radius") == Catch::Approx(0.2f));
+    CHECK(raw(b, "belt_count") == 16.0f);
+    CHECK(raw(b, "belt_size") == Catch::Approx(90.0f));
+    CHECK(raw(b, "belt_width") == Catch::Approx(0.12f));
+}
+
+TEST_CASE("A 58-parameter state saved before the belt ring loads the new defaults and renders as before at level 0",
+          "[plugin][state][belt]")
+{
+    CartographerAudioProcessor a, b, reference;
+    setPlain(a, "root", 40.0f);
+    setPlain(a, "belt_count", 20.0f); // to be dropped below, like a project written by an older build
+    setPlain(a, "belt_size", 500.0f);
+    setPlain(a, "belt_width", 0.15f);
+    auto state = a.getValueTreeState().copyState();
+    int dropped = 0;
+    for (int i = state.getNumChildren() - 1; i >= 0; --i) {
+        const auto id = state.getChild(i).getProperty("id").toString();
+        if (id == "belt_count" || id == "belt_size" || id == "belt_width") {
+            state.removeChild(i, nullptr);
+            ++dropped;
+        }
+    }
+    REQUIRE(dropped == 3);
+    juce::MemoryBlock mb;
+    if (const auto xml = state.createXml()) juce::AudioProcessor::copyXmlToBinary(*xml, mb);
+    setPlain(b, "belt_count", 3.0f); // a stale non-default value must not survive a legacy load
+    setPlain(b, "belt_size", 60.0f);
+    setPlain(b, "belt_width", 0.19f);
+    b.setStateInformation(mb.getData(), static_cast<int>(mb.getSize()));
+    CHECK(raw(b, "root") == 40.0f);
+    CHECK(raw(b, "belt_count") == 8.0f);
+    CHECK(raw(b, "belt_size") == Catch::Approx(200.0f));
+    CHECK(raw(b, "belt_width") == Catch::Approx(0.006f));
+
+    // At level 0 it renders exactly like the same project at the defaults.
+    setPlain(reference, "root", 40.0f);
+    prepare(b, 48000.0, 512);
+    prepare(reference, 48000.0, 512);
+    const auto rb = render(b, 48000, 512), rr = render(reference, 48000, 512);
+    CHECK(rb.left == rr.left);
+    CHECK(rb.right == rr.right);
+    CHECK(peak(rb.left) > 0.001f);
 }
 
 TEST_CASE("A 56-parameter state saved before the belt existed loads with the belt off and renders as before", "[plugin][state][belt]")

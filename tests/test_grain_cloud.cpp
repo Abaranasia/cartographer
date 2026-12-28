@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -626,7 +627,17 @@ TEST_CASE("Belt grains: the angle advances at the Kepler rate times Time, once p
     CHECK(meanMotionTurnsPerSec(0.1) > meanMotionTurnsPerSec(0.55));
 }
 
-TEST_CASE("Belt grains: pan follows the ring x position, r*cos(theta)/0.7, recomputed every chunk", "[grain][belt]")
+namespace {
+// The documented pan of a belt grain: cos(theta) * reach, reach = r0 + (1 - r0) * sqrt(width / 0.2), r0 = r / 0.7.
+double expectedBeltPan(double radius, double width, double angleTurns)
+{
+    const double r0 = radius / 0.7;
+    const double s = std::sqrt(std::clamp(width / 0.2, 0.0, 1.0));
+    return std::clamp(std::cos(2.0 * kPi * angleTurns) * (r0 + (1.0 - r0) * s), -1.0, 1.0);
+}
+} // namespace
+
+TEST_CASE("Belt grains: at Width 0 the pan follows the ring x position, r*cos(theta)/0.7, recomputed every chunk", "[grain][belt]")
 {
     constexpr double kDt = 32.0 / kSr;
     BeltSetup b;
@@ -641,6 +652,7 @@ TEST_CASE("Belt grains: pan follows the ring x position, r*cos(theta)/0.7, recom
         REQUIRE(s.live);
         const double expected = std::clamp(static_cast<double>(s.radius) * std::cos(2.0 * kPi * static_cast<double>(s.angleTurns)) / 0.7, -1.0, 1.0);
         INFO("chunk " << chunk);
+        CHECK(expectedBeltPan(s.radius, 0.0, s.angleTurns) == Approx(expected).margin(1e-12)); // Width 0 is the old rule
         CHECK(rock.step() == Approx(expected).margin(2e-3));
         pans.insert(std::round(expected * 1000.0));
     }
@@ -667,6 +679,94 @@ TEST_CASE("Belt grains: the 0.55 ring pans wider than the 0.1 ring", "[grain][be
     CHECK(inner < 0.35); // +-0.14
     CHECK(outer > 1.0); // up to +-0.79
     CHECK(outer > 3.0 * inner);
+}
+
+TEST_CASE("Belt grains: Width widens the stereo reach, reach = r0 + (1 - r0) * sqrt(width / 0.2)", "[grain][belt]")
+{
+    // Sample values at radius 0.3 (r0 = 0.4286): 0 -> 0.43, 0.006 -> 0.53, 0.04 -> 0.69, 0.2 -> 1.0.
+    auto reach = [](double r, double w) { return expectedBeltPan(r, w, 0.0); }; // cos(0) = 1
+    CHECK(reach(0.3, 0.0) == Approx(0.4286).margin(1e-3));
+    CHECK(reach(0.3, 0.006) == Approx(0.53).margin(0.01));
+    CHECK(reach(0.3, 0.04) == Approx(0.69).margin(0.01));
+    CHECK(reach(0.3, 0.2) == Approx(1.0).margin(1e-12));
+
+    double prevMean = -1.0;
+    for (const double width : {0.0, 0.006, 0.02, 0.04, 0.1, 0.2}) {
+        BeltSetup b;
+        b.radius = 0.3;
+        b.width = width;
+        b.sizeMs = 600.0;
+        OneRock rock(b);
+        REQUIRE(rock.slot().live);
+        double sum = 0.0, peak = 0.0;
+        int n = 0;
+        for (int i = 0; i < 2000; ++i) {
+            rock.g.control(3.0); // big steps: the ring sweeps whole turns
+            const auto s = rock.slot();
+            REQUIRE(s.live);
+            const double expected = expectedBeltPan(s.radius, static_cast<double>(static_cast<float>(width)), s.angleTurns);
+            const double got = rock.step();
+            INFO("width " << width << " step " << i);
+            REQUIRE(got == Approx(expected).margin(2e-3));
+            sum += std::fabs(got);
+            peak = std::max(peak, std::fabs(got));
+            ++n;
+        }
+        const double mean = sum / n;
+        INFO("width " << width << " mean |pan| " << mean << " previous " << prevMean);
+        CHECK(mean > prevMean); // a wider belt is a wider image (mean |pan| grows with Width)
+        prevMean = mean;
+        if (width == 0.0) CHECK(peak < 0.5);   // about +-0.43
+        if (width == 0.2) CHECK(peak > 0.98);  // full sweep
+    }
+}
+
+TEST_CASE("Belt grains: at Width 0.2 the pan is cos(theta) whatever the radius", "[grain][belt]")
+{
+    for (const double radius : {0.1, 0.3, 0.55}) {
+        BeltSetup b;
+        b.radius = radius;
+        b.width = 0.2;
+        b.sizeMs = 600.0;
+        OneRock rock(b);
+        REQUIRE(rock.slot().live);
+        for (int i = 0; i < 100; ++i) {
+            rock.g.control(3.0);
+            const auto s = rock.slot();
+            REQUIRE(s.live);
+            INFO("radius " << radius << " step " << i);
+            CHECK(rock.step() == Approx(std::cos(2.0 * kPi * static_cast<double>(s.angleTurns))).margin(2e-3));
+        }
+    }
+}
+
+TEST_CASE("Belt grains: a NaN or out-of-range Width is sanitised, finite and equal to the clamped value", "[grain][belt]")
+{
+    constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+    const auto in = sine(330.0, 48000.0, 48000);
+    auto render = [&](double width) {
+        BeltSetup b;
+        b.width = width;
+        return runBelt(beltParams(b), in);
+    };
+    const auto zero = render(0.0), full = render(0.2);
+    REQUIRE(testutil::rms(zero.l) > 0.001);
+    CHECK(zero.l != full.l); // Width does change the render
+    for (const double w : {kNaN, std::numeric_limits<double>::infinity(), -1.0, -0.0001}) { // non-finite falls back to 0
+        const auto s = render(w);
+        INFO("width " << w);
+        CHECK(testutil::allFinite(s.l));
+        CHECK(testutil::allFinite(s.r));
+        CHECK(s.l == zero.l);
+        CHECK(s.r == zero.r);
+    }
+    for (const double w : {0.5, 9.0, 1e30}) {
+        const auto s = render(w);
+        INFO("width " << w);
+        CHECK(testutil::allFinite(s.l));
+        CHECK(s.l == full.l);
+        CHECK(s.r == full.r);
+    }
 }
 
 TEST_CASE("Belt grains: the overlap estimate counts belt grains at their own length", "[grain][belt]")

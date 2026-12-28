@@ -75,25 +75,25 @@ PR1 trim plan if the forecast exceeds 800: split into PR1a (GrainCloud, buffer, 
 ## PR3 Plugin and ring (branch feat/belt-ring-plugin, base PR2)
 
 ### Phase 7: Parameters (spec: belt-controls)
-- [ ] 7.1 RED `tests/plugin/PluginTestUtils.h`, `test_plugin_params.cpp`: 61 IDs, first 58 unchanged, last `belt_count`, `belt_size`, `belt_width`; hints 54/2/2/3 and three at 4; defaults 8/200/0.006; ranges clamp; engine receives them.
-- [ ] 7.2 RED `test_plugin_state.cpp`: round trip 16/90/0.12; 58-parameter blob loads defaults and renders as before at level 0; Init equals defaults; every factory preset at level 0 and default new fields.
-- [ ] 7.3 GREEN `Source/plugin/ParameterLayout.h/.cpp` (`kParameterVersionBeltRing = 4`; `belt_size` skew centre 200, `belt_width` skew 0.03, 3 decimals), `PluginProcessor.h/.cpp`, `PresetManager.cpp`.
-- [ ] 7.4 GREEN `PluginEditor.cpp`: Belt tab gains Rocks, Size, Width (20 knobs); test at all three sizes.
+- [x] 7.1 RED `tests/plugin/PluginTestUtils.h`, `test_plugin_params.cpp`: 61 IDs, first 58 unchanged, last `belt_count`, `belt_size`, `belt_width`; hints 54/2/2/3 and three at 4; defaults 8/200/0.006; ranges clamp; engine receives them.
+- [x] 7.2 RED `test_plugin_state.cpp`: round trip 16/90/0.12; 58-parameter blob loads defaults and renders as before at level 0; Init equals defaults; every factory preset at level 0 and default new fields.
+- [x] 7.3 GREEN `Source/plugin/ParameterLayout.h/.cpp` (`kParameterVersionBeltRing = 4`; `belt_size` skew centre 200, `belt_width` skew 0.03, 3 decimals), `PluginProcessor.h/.cpp`, `PresetManager.cpp`.
+- [x] 7.4 GREEN `PluginEditor.cpp`: Belt tab gains Rocks, Size, Width (20 knobs); test at all three sizes.
 
 ### Phase 8: Ring (spec: belt-ring Ring drawing, drag, wheel, gate)
-- [ ] 8.1 RED `tests/plugin/*`: replace "draws nothing for the belt": guide band at level 0 without asteroids; N live slots draw N asteroids at their published angle and radius; draw order below planets and comet; alpha factor 0.3 closed and 1.0 open from `droneGate`.
-- [ ] 8.2 RED: ring drag sets radius, one gesture, clamps 0.1..0.55, no jump on an edge grab, works at level 0; planet wins ties; wheel edits width within 0..0.2; wheel on a planet edits the planet; ring press selects the Belt tab.
-- [ ] 8.3 GREEN `StarChart.h/.cpp`, `CartographerLookAndFeel.h` (`palette::belt`): guide band, asteroids, `beltAt` (`clamp(w*scale, 6, 14)` px, after `planetAt`), `dragBeltTo`, wheel; `PluginEditor.cpp` hooks `onObjectPicked`.
+- [x] 8.1 RED `tests/plugin/*`: replace "draws nothing for the belt": guide band at level 0 without asteroids; N live slots draw N asteroids at their published angle and radius; draw order below planets and comet; alpha factor 0.3 closed and 1.0 open from `droneGate`.
+- [x] 8.2 RED: ring drag sets radius, one gesture, clamps 0.1..0.55, no jump on an edge grab, works at level 0; planet wins ties; wheel edits width within 0..0.2; wheel on a planet edits the planet; ring press selects the Belt tab.
+- [x] 8.3 GREEN `StarChart.h/.cpp`, `CartographerLookAndFeel.h` (`palette::belt`): guide band, asteroids, `beltAt` (`clamp(w*scale, 6, 14)` px, after `planetAt`), `dragBeltTo`, wheel; `PluginEditor.cpp` hooks `onObjectPicked`.
 
 ### Phase 9: Docs and close
-- [ ] 9.1 `README.md`: Belt Level, Radius, Rocks, Size, Width, ring, drag and wheel, tabs. `openspec/ROADMAP.md`: mark belt-ring shipped.
-- [ ] 9.2 Full plugin and core ctest, warnings as errors, diff under 800 lines.
+- [x] 9.1 `README.md`: Belt Level, Radius, Rocks, Size, Width, ring, drag and wheel, tabs. `openspec/ROADMAP.md`: mark belt-ring shipped.
+- [x] 9.2 Full plugin and core ctest (297/297 and 212/212, verified independently), diff 849 lines excluding openspec: over the 800 budget, size:exception accepted by the user on 2026-12-28. Note: warnings are enforced as errors only on cartographer_core; the plugin builds at /W4 without /WX (see verify-report-pr3.md W2).
 
 ## Phase 10: Manual by-ear and by-eye checks (before archive)
 
-- [ ] 10.1 New defaults against the approved belt, Solar at 0 and 0.3: narrower stereo image (pan +-0.43 at radius 0.3, +-0.14 at 0.1, against +-0.8), Width 0.006 shimmer, Snap 1 shimmer.
-- [ ] 10.2 Long grains: Size 600 at radius 0.1, Width 0.2 (3.4 to 4.2 s lag); no pitch flattening or clicks.
-- [ ] 10.3 Rocks 24 at Size 40: density and loudness acceptable, no clipping.
-- [ ] 10.4 Snap 1 with wide Width: the +-0.5 semis detune is pleasant (fallback: set the limit to 0).
-- [ ] 10.5 Gate closed: asteroids dim to 30%, keep moving, belt silent.
-- [ ] 10.6 Ring drag feel: edge grab, tie with a planet, wheel width, tab switching; at Time 1 the ring twinkles rather than orbits.
+- [x] 10.1 (user, 2026-12-28: sounds fine; after the Width pan-widening follow-up d7bbaa0 "it sounds better now"; not itemised for Solar 0 vs 0.3) New defaults against the approved belt, Solar at 0 and 0.3: narrower stereo image (pan +-0.43 at radius 0.3, +-0.14 at 0.1, against +-0.8), Width 0.006 shimmer, Snap 1 shimmer.
+- [x] 10.2 (user, 2026-12-28: ok) Long grains: Size 600 at radius 0.1, Width 0.2 (3.4 to 4.2 s lag); no pitch flattening or clicks.
+- [x] 10.3 (user, 2026-12-28: ok) Rocks 24 at Size 40: density and loudness acceptable, no clipping.
+- [x] 10.4 (user, 2026-12-28: ok, detune limit kept at +-0.5 semitones) Snap 1 with wide Width: the +-0.5 semis detune is pleasant (fallback: set the limit to 0).
+- [x] 10.5 (user, 2026-12-28: ring and dimming work as expected) Gate closed: asteroids dim to 30%, keep moving, belt silent.
+- [x] 10.6 (user, 2026-12-28: gestures work as expected and the layout is excellent; the Time 1 twinkle was not specifically checked) Ring drag feel: edge grab, tie with a planet, wheel width, tab switching; at Time 1 the ring twinkles rather than orbits.

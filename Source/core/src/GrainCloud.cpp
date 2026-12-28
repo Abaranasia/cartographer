@@ -76,10 +76,15 @@ void GrainCloud::setParams(const GrainParams& p) noexcept
         b.snappedLog2[k] = static_cast<float>(sanitize(p.belt.snappedLog2[k], -kMaxBeltLog2 - 2.0, kMaxBeltLog2 + 2.0, 0.0));
 }
 
-void GrainCloud::panBeltGrain(Grain& g) noexcept
+// pan = cos(theta) * reach, reach = r0 + (1 - r0) * sqrt(width / kRingMaxWidth), r0 = radius / kPanReach. r0 uses the grain's own
+// radius (as before, so Width 0 is bit-identical to the old rule); the width term uses the ring's Width itself, not the grain's
+// offset from the ring, so the spread is not counted twice. Written as r*c/reach + (1 - r0)*s*c so that s = 0 adds exactly 0.
+void GrainCloud::panBeltGrain(Grain& g, double width) noexcept
 {
+    const double c = std::cos(kTwoPi * g.angle);
+    const double s = std::sqrt(std::clamp(width / kRingMaxWidth, 0.0, 1.0));
     double l, r;
-    panGains(std::clamp(g.radius * std::cos(kTwoPi * g.angle) / kPanReach, -1.0, 1.0), l, r);
+    panGains(std::clamp(g.radius * c / kPanReach + (1.0 - g.radius / kPanReach) * s * c, -1.0, 1.0), l, r);
     g.gainL = l * g.norm;
     g.gainR = r * g.norm;
 }
@@ -87,11 +92,12 @@ void GrainCloud::panBeltGrain(Grain& g) noexcept
 void GrainCloud::control(double scaledDt) noexcept
 {
     const double dt = sanitize(scaledDt, 0.0, 1e3, 0.0);
+    const double w = static_cast<double>(params_.belt.width); // sanitised in setParams, read only for live belt grains
     for (auto& g : grains_) {
         if (!g.active || !g.belt) continue;
         g.angle += g.turnsPerSec * dt;
         g.angle -= std::floor(g.angle);
-        panBeltGrain(g);
+        panBeltGrain(g, w);
     }
 }
 
@@ -140,6 +146,7 @@ void GrainCloud::spawn() noexcept
     const double angleDraw = beltRng_.nextDouble();
     if (slot == nullptr) return;
     const auto& bp = params_.belt;
+    const double W0 = static_cast<double>(bp.width);
     const double share = static_cast<double>(bp.share);
     const bool belt = beltDraw < share;
     const double solarSec = static_cast<double>(params_.sizeMs) * 0.001;
@@ -188,7 +195,7 @@ void GrainCloud::spawn() noexcept
         slot->radius = radius;
         slot->angle = angleDraw;
         slot->turnsPerSec = meanMotionTurnsPerSec(radius);
-        panBeltGrain(*slot);
+        panBeltGrain(*slot, W0);
     } else {
         double l, r;
         panGains(pan, l, r);

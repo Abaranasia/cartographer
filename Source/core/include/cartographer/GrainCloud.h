@@ -15,7 +15,7 @@ inline constexpr double kMaxGrainDensity = 800.0; // grains per second, Solar + 
 inline constexpr int kBeltTableSize = 17;         // entries of BeltGrains::snappedLog2 across the ring edges
 
 // Belt grains: a ring on the map. Each grain draws its own radius r = radius + u * width, plays the planet-mapping pitch
-// of r, owns its length, turns around the ring at the Kepler rate and is panned by its ring x position.
+// of r, owns its length, turns around the ring at the Kepler rate and is panned by its ring x position; Width widens the stereo reach.
 struct BeltGrains {
     float share = 0.0f;                          // share of spawned grains that are belt grains (0..1); 0 = the legacy engine
     float radius = 0.3f;                         // ring radius, map units (clamped 0.1..0.55)
@@ -92,7 +92,7 @@ private:
     void spawn() noexcept;
     void scheduleNext() noexcept;
     double readLinear(double pos) const noexcept;
-    static void panBeltGrain(Grain& g) noexcept;
+    static void panBeltGrain(Grain& g, double width) noexcept;
 
     double sr_ = 48000.0;
     std::vector<float> buf_;

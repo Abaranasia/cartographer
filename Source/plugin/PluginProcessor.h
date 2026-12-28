@@ -79,6 +79,9 @@ private:
     std::atomic<float>* cometLevel_ = nullptr;
     std::atomic<float>* beltLevel_ = nullptr;
     std::atomic<float>* beltRadius_ = nullptr;
+    std::atomic<float>* beltCount_ = nullptr;
+    std::atomic<float>* beltSize_ = nullptr;
+    std::atomic<float>* beltWidth_ = nullptr;
 
     cartographer::Engine engine_;
 

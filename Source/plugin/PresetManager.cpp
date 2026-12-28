@@ -48,6 +48,9 @@ struct PresetDef {
     float cometLevel = 0.6f;
     float beltLevel = 0.0f;  // factory presets keep the belt off
     float beltRadius = 0.3f;
+    float beltCount = 8.0f;  // belt-ring trio at its defaults
+    float beltSize = 200.0f;
+    float beltWidth = 0.006f;
     std::array<PlanetDef, kNumPlanets> planets{};
 
     explicit PresetDef(const char* n) : name(n)
@@ -165,6 +168,9 @@ ParamValues toValues(const PresetDef& d)
     add(kCometLevelId, d.cometLevel);
     add(kBeltLevelId, d.beltLevel);
     add(kBeltRadiusId, d.beltRadius);
+    add(kBeltCountId, d.beltCount);
+    add(kBeltSizeId, d.beltSize);
+    add(kBeltWidthId, d.beltWidth);
     return v;
 }
 

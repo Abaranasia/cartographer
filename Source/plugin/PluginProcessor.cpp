@@ -77,6 +77,9 @@ CartographerAudioProcessor::CartographerAudioProcessor()
     cometLevel_ = raw(cp::kCometLevelId);
     beltLevel_ = raw(cp::kBeltLevelId);
     beltRadius_ = raw(cp::kBeltRadiusId);
+    beltCount_ = raw(cp::kBeltCountId);
+    beltSize_ = raw(cp::kBeltSizeId);
+    beltWidth_ = raw(cp::kBeltWidthId);
     for (int i = 0; i < cp::kNumPlanets; ++i) {
         auto& p = planets_[static_cast<std::size_t>(i)];
         p.enable = raw(cp::planetParamId(i, cp::kPlanetEnableSuffix).c_str());
@@ -125,6 +128,9 @@ cartographer::EngineParams CartographerAudioProcessor::readEngineParams() const 
     p.cometLevel = v(cometLevel_);
     p.beltLevel = v(beltLevel_);
     p.beltRadius = v(beltRadius_);
+    p.beltCount = static_cast<float>(std::lround(v(beltCount_))); // an int parameter: JUCE's default arrives as 7.9999995
+    p.beltSizeMs = v(beltSize_);
+    p.beltWidth = v(beltWidth_);
     for (std::size_t i = 0; i < planets_.size(); ++i) {
         const auto& q = planets_[i];
         auto& d = p.planets[i];

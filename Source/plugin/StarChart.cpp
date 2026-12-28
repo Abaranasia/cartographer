@@ -3,6 +3,7 @@
 #include "CartographerLookAndFeel.h"
 #include "ParameterLayout.h"
 
+#include <cartographer/AsteroidBelt.h>
 #include <cartographer/GravityField.h>
 #include <cartographer/Kepler.h>
 
@@ -15,6 +16,13 @@ namespace {
 constexpr float kPi = juce::MathConstants<float>::pi;
 
 float discRadius(float level) { return 6.0f + 6.0f * level; }
+
+constexpr float kBeltReachMinPx = 6.0f, kBeltReachMaxPx = 14.0f; // each side of the ring centre line
+constexpr float kBeltWheelStep = 0.2f;                           // fraction of the width range per unit of wheel delta
+constexpr float kBeltFillAlpha = 0.10f, kBeltLineAlpha = 0.25f;  // guide band
+constexpr float kAsteroidMinPx = 1.5f, kAsteroidGrowPx = 1.5f;   // asteroid radius: 1.5 + 1.5 * level
+constexpr float kAsteroidMinAlpha = 0.35f, kAsteroidLevelAlpha = 0.65f;
+constexpr float kGateDimFloor = 0.3f; // asteroid alpha factor at a closed gate: 0.3 + 0.7 * droneGate
 } // namespace
 
 juce::Point<double> StarChart::cometTailEnd(juce::Point<double> head, double x, double y, double proximity) noexcept
@@ -69,6 +77,69 @@ juce::Point<double> StarChart::planetMapPosition(int planet) const
     const double adv = processor_.getTelemetry().planetAdvanceTurns[planet].load(std::memory_order_relaxed);
     const auto s = ellipseState(a, e, 2.0 * juce::MathConstants<double>::pi * (phase + adv), planetPeriapsisAngle(planet));
     return {s.x, s.y};
+}
+
+float StarChart::pixelsPerMapUnit() const noexcept
+{
+    const auto b = getLocalBounds().toFloat();
+    return std::min(b.getWidth(), b.getHeight()) * 0.5f / static_cast<float>(kMapExtent);
+}
+
+float StarChart::beltBandThickness(float width, float pixelsPerMapUnit) noexcept
+{
+    return std::max(kMinBandPx, 2.0f * width * pixelsPerMapUnit);
+}
+
+float StarChart::beltHitReach(float width, float pixelsPerMapUnit) noexcept
+{
+    return std::clamp(width * pixelsPerMapUnit, kBeltReachMinPx, kBeltReachMaxPx);
+}
+
+float StarChart::beltValue(const char* id) const
+{
+    return processor_.getValueTreeState().getRawParameterValue(id)->load(std::memory_order_relaxed);
+}
+
+bool StarChart::beltAt(juce::Point<float> screen) const
+{
+    const auto m = screenToMap(screen);
+    const float scale = pixelsPerMapUnit();
+    const float offPx = static_cast<float>(std::abs(std::hypot(m.x, m.y) - static_cast<double>(beltValue(kBeltRadiusId)))) * scale;
+    return offPx <= beltHitReach(beltValue(kBeltWidthId), scale);
+}
+
+void StarChart::dragBeltTo(double radius)
+{
+    setParam(kBeltRadiusId, static_cast<float>(std::clamp(radius, kMinOrbitRadius, kMaxOrbitRadius)));
+}
+
+void StarChart::nudgeParam(const char* id, float plainValue)
+{
+    if (auto* p = dynamic_cast<juce::RangedAudioParameter*>(processor_.getValueTreeState().getParameter(id))) {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(plainValue));
+        p->endChangeGesture();
+    }
+}
+
+std::vector<StarChart::BeltAsteroid> StarChart::beltAsteroids() const
+{
+    std::vector<BeltAsteroid> out;
+    const float level = std::clamp(beltValue(kBeltLevelId), 0.0f, 1.0f);
+    if (!(level > 0.0f)) return out; // no ghost asteroids at level 0: the guide band is all that shows
+    const auto& t = processor_.getTelemetry();
+    const float gate = std::clamp(t.droneGate.load(std::memory_order_relaxed), 0.0f, 1.0f);
+    const float gain = (kAsteroidMinAlpha + kAsteroidLevelAlpha * level) * (kGateDimFloor + (1.0f - kGateDimFloor) * gate);
+    out.reserve(kMaxGrains);
+    for (const auto& word : t.beltSlot) {
+        const auto slot = unpackBeltSlot(word.load(std::memory_order_relaxed));
+        if (!slot.live) continue;
+        const double theta = 2.0 * juce::MathConstants<double>::pi * static_cast<double>(slot.angleTurns);
+        const double r = static_cast<double>(slot.radius);
+        const float fade = std::sin(kPi * slot.age01);
+        out.push_back({mapToScreen({r * std::cos(theta), r * std::sin(theta)}), kAsteroidMinPx + kAsteroidGrowPx * level, fade * fade * gain});
+    }
+    return out;
 }
 
 int StarChart::planetAt(juce::Point<float> screen) const
@@ -130,9 +201,11 @@ void StarChart::dragPlanetTo(int planet, juce::Point<double> mapPos)
 void StarChart::mouseMove(const juce::MouseEvent& e)
 {
     const int h = planetAt(e.position);
-    if (h != hovered_) {
+    const bool onRing = h < 0 && beltAt(e.position);
+    if (h != hovered_ || onRing != beltHovered_) {
         hovered_ = h;
-        setMouseCursor(h >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        beltHovered_ = onRing;
+        setMouseCursor(h >= 0 || onRing ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
     }
 }
@@ -140,6 +213,7 @@ void StarChart::mouseMove(const juce::MouseEvent& e)
 void StarChart::mouseExit(const juce::MouseEvent&)
 {
     hovered_ = -1;
+    beltHovered_ = false;
     setMouseCursor(juce::MouseCursor::NormalCursor);
     repaint();
 }
@@ -147,7 +221,18 @@ void StarChart::mouseExit(const juce::MouseEvent&)
 void StarChart::mouseDown(const juce::MouseEvent& e)
 {
     const int idx = planetAt(e.position);
-    if (idx < 0) return;
+    if (idx < 0) {
+        if (!beltAt(e.position)) return;
+        // Planets won the tie above; this press is on the ring. Remember how far the grab is from the centre line so
+        // that taking the ring by its edge does not make it jump.
+        const auto m = screenToMap(e.position);
+        beltGrabOffset_ = static_cast<double>(beltValue(kBeltRadiusId)) - std::hypot(m.x, m.y);
+        beltDragParam_ = dynamic_cast<juce::RangedAudioParameter*>(processor_.getValueTreeState().getParameter(kBeltRadiusId));
+        if (beltDragParam_ != nullptr) beltDragParam_->beginChangeGesture();
+        beltDragging_ = true;
+        if (onBeltPicked) onBeltPicked();
+        return;
+    }
     setSelectedPlanet(idx);
     if (onObjectPicked) onObjectPicked(idx);
     dragging_ = idx;
@@ -157,6 +242,11 @@ void StarChart::mouseDown(const juce::MouseEvent& e)
 
 void StarChart::mouseDrag(const juce::MouseEvent& e)
 {
+    if (beltDragging_) {
+        const auto m = screenToMap(e.position);
+        dragBeltTo(std::hypot(m.x, m.y) + beltGrabOffset_);
+        return;
+    }
     if (dragging_ < 0) return;
     lastDragMap_ = screenToMap(e.position);
     dragMoved_ = true;
@@ -165,6 +255,12 @@ void StarChart::mouseDrag(const juce::MouseEvent& e)
 
 void StarChart::mouseUp(const juce::MouseEvent&)
 {
+    if (beltDragging_) {
+        if (beltDragParam_ != nullptr) beltDragParam_->endChangeGesture();
+        beltDragParam_ = nullptr;
+        beltDragging_ = false;
+        return;
+    }
     if (dragging_ < 0) return;
     endGestures();
     dragging_ = -1;
@@ -185,18 +281,18 @@ void StarChart::mouseDoubleClick(const juce::MouseEvent& e)
 void StarChart::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
     const int idx = planetAt(e.position);
+    const float dy = wheel.isReversed ? -wheel.deltaY : wheel.deltaY;
     if (idx < 0) {
-        juce::Component::mouseWheelMove(e, wheel);
+        if (!beltAt(e.position)) {
+            juce::Component::mouseWheelMove(e, wheel);
+            return;
+        }
+        nudgeParam(kBeltWidthId, std::clamp(beltValue(kBeltWidthId) + dy * kBeltWheelStep * kBeltMaxWidth, 0.0f, kBeltMaxWidth));
+        if (onBeltPicked) onBeltPicked();
         return;
     }
-    const float dy = wheel.isReversed ? -wheel.deltaY : wheel.deltaY;
     const float ecc = std::clamp(paramValue(idx, kPlanetEccSuffix) + dy * 0.5f, 0.0f, static_cast<float>(kMaxEccentricity));
-    if (auto* p = dynamic_cast<juce::RangedAudioParameter*>(
-            processor_.getValueTreeState().getParameter(planetParamId(idx, kPlanetEccSuffix)))) {
-        p->beginChangeGesture();
-        p->setValueNotifyingHost(p->convertTo0to1(ecc));
-        p->endChangeGesture();
-    }
+    nudgeParam(planetParamId(idx, kPlanetEccSuffix).c_str(), ecc);
     setSelectedPlanet(idx);
     if (onObjectPicked) onObjectPicked(idx);
 }
@@ -241,6 +337,16 @@ void StarChart::paint(juce::Graphics& g)
             g.setColour(palette::ring.withAlpha(0.18f));
             g.drawLine(centre.x, centre.y, centre.x + std::cos(a) * r0, centre.y - std::sin(a) * r0, 0.6f);
         }
+    }
+
+    // Belt guide band (always drawn, below the orbit paths, planets and comet): radius +- width, at least 2 px thick.
+    {
+        const float beltR = beltValue(kBeltRadiusId) * scale;
+        const float thickness = beltBandThickness(beltValue(kBeltWidthId), scale);
+        g.setColour(palette::belt.withAlpha(kBeltFillAlpha));
+        g.drawEllipse(centre.x - beltR, centre.y - beltR, beltR * 2.0f, beltR * 2.0f, thickness);
+        g.setColour(palette::belt.withAlpha(kBeltLineAlpha));
+        g.drawEllipse(centre.x - beltR, centre.y - beltR, beltR * 2.0f, beltR * 2.0f, 1.0f);
     }
 
     // Per-planet state.
@@ -301,6 +407,12 @@ void StarChart::paint(juce::Graphics& g)
             g.setColour(palette::star.withAlpha(flare * 0.6f));
             g.drawEllipse(centre.x - rr, centre.y - rr, rr * 2.0f, rr * 2.0f, 1.0f + 3.0f * flare);
         }
+    }
+
+    // Asteroids: the live belt grains, between the star and the planets so that planets stay on top (and win clicks).
+    for (const auto& a : beltAsteroids()) {
+        g.setColour(palette::belt.brighter(0.4f).withAlpha(a.alpha));
+        g.fillEllipse(a.position.x - a.radiusPx, a.position.y - a.radiusPx, a.radiusPx * 2.0f, a.radiusPx * 2.0f);
     }
 
     // Planets and moons.
@@ -393,6 +505,7 @@ void StarChart::paint(juce::Graphics& g)
     g.setColour(flash > 0.05f ? palette::accent : palette::dimText);
     g.drawText(eventText, 12, 28, getWidth() - 24, 18, juce::Justification::centredLeft);
     g.setColour(palette::dimText.withAlpha(0.8f));
+    g.drawText("Ring: drag for radius, wheel for width", 12, getHeight() - 42, getWidth() - 24, 18, juce::Justification::centredLeft);
     g.drawText("Drag: move planet   Wheel: eccentricity   Double-click: enable/disable", 12, getHeight() - 24, getWidth() - 24, 18,
                juce::Justification::centredLeft);
 }

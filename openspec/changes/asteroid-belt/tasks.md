@@ -89,4 +89,4 @@ User reported on 2026-12-28 that the ear check passed (a summary confirmation, n
 - [x] 9.5 Harmony: belt grains over a scale chord with Snap on and off. If off-scale pitches are unacceptable, fallback is snapping the centre to octaves and fifths (record as follow-up).
 - [x] 9.6 Aliasing: radius 0.1 with Solar flares; residual aliasing acceptable. If not, narrow the radius range as a follow-up.
 - [x] 9.7 Gate closed (Drone Always On off, no key): belt is silent at level 1; Grains level 0 with belt on is still audible.
-- [ ] 9.8 Reload a DAW project saved before this change: belt off, sound unchanged. (Not exercised by hand; covered by the automated legacy-state test.)
+- [x] 9.8 Reload a DAW project saved before this change: belt off, sound unchanged. (User, 2026-12-28: a preset saved before the belt existed loaded correctly in the standalone. This exercised the preset path, not a DAW project state; the state-restore path is covered by the automated legacy-state test.)
