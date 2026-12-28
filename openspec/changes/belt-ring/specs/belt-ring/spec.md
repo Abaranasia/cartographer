@@ -142,9 +142,9 @@ Each belt grain SHALL draw a spread value u in [-1, 1] and have its own radius `
 - WHEN rendered
 - THEN no belt grain exceeds +2.5 octaves and output is finite
 
-### Requirement: Kepler angular speed and pan following ring x
+### Requirement: Kepler angular speed and pan following ring x, widened by Width
 
-Each belt grain SHALL move around the ring at an angular speed of `meanMotionTurnsPerSec(r) * Time`, the same Kepler rule as planets, with no separate speed or direction control. Its angle SHALL advance once per 32-sample control chunk and its pan SHALL follow its ring x position, `pan = r * cos(theta) / 0.7` (clamped to [-1, 1]), recomputed every chunk. A larger ring yields a wider stereo field.
+Each belt grain SHALL move around the ring at an angular speed of `meanMotionTurnsPerSec(r) * Time`, the same Kepler rule as planets, with no separate speed or direction control. Its angle SHALL advance once per 32-sample control chunk and its pan SHALL follow its ring x position, `pan = clamp(cos(theta) * reach, -1, 1)` with `reach = r0 + (1 - r0) * s`, `r0 = r / 0.7` (the grain's own radius) and `s = sqrt(clamp(width / 0.2, 0, 1))`, recomputed every chunk. Width therefore widens the stereo image: at radius 0.3 the reach is about 0.43 at Width 0, 0.53 at 0.006, 0.69 at 0.04 and 1.0 (full sweep) at 0.2. Width 0 MUST equal the former rule `r * cos(theta) / 0.7` exactly. A larger ring yields a wider stereo field. The width is the sanitised belt width (non-finite becomes 0, clamped to 0..0.2) and is read only for live belt grains, so Belt Level 0 output is unchanged.
 
 #### Scenario: Speed follows Time
 - GIVEN a belt grain at radius `r`
@@ -154,7 +154,17 @@ Each belt grain SHALL move around the ring at an angular speed of `meanMotionTur
 #### Scenario: Pan follows x
 - GIVEN a belt grain at angle theta and radius `r`
 - WHEN its gains are computed
-- THEN the pan equals `r * cos(theta) / 0.7` (within clamp) and changes from chunk to chunk as the angle advances
+- THEN the pan equals `cos(theta) * (r0 + (1 - r0) * sqrt(width / 0.2))` with `r0 = r / 0.7` (within clamp) and changes from chunk to chunk as the angle advances; at Width 0 this is `r * cos(theta) / 0.7`
+
+#### Scenario: Width widens the stereo reach
+- GIVEN a ring at radius 0.3
+- WHEN Width goes 0, 0.006, 0.04, 0.2
+- THEN the pan reach (peak |pan|) is about 0.43, 0.53, 0.69 and 1.0, mean |pan| grows with Width, and at Width 0.2 the pan is `cos(theta)` whatever the radius
+
+#### Scenario: Width is sanitised
+- GIVEN a NaN, infinite or negative Width, or one above 0.2
+- WHEN belt grains are panned
+- THEN the render equals Width 0 (non-finite, negative) or Width 0.2 (above range) and is finite
 
 #### Scenario: Inner ring is narrower
 - GIVEN two rings with `beltRadius` 0.1 and 0.55

@@ -130,3 +130,11 @@ Mutation check: drawing the guide band after the comet fails "The ring is drawn 
 
 ## Budget (task 9.2)
 `git add -N .` + `git diff --stat` + `git reset -q`: 18 files, 805 insertions, 67 deletions. Source 221 + tests 584 = 805 changed lines; README 44; openspec artifacts 23. Excluding only openspec: 849 (budget 800, no `size:exception` pre-approved). Stopped here per the rule; no trimming done. No untracked files.
+
+## Follow-up: Width widens stereo reach
+
+- Problem: Width barely moved the pan (+-0.009 at 0.006). Rule is now `pan = clamp(cos(theta) * (r0 + (1 - r0) * sqrt(width/0.2)), -1, 1)`, `r0 = r/0.7`; Width 0 is bit-identical to the old rule. Spec (belt-ring) and design section 8 amended.
+- Code: `GrainCloud::panBeltGrain(grain, width)` (spawn and `control()` pass the sanitised `params_.belt.width`); no new per-grain state, no RNG change.
+- Tests (RED first: 3 new cases failed at runtime, 212 passed): Width reach table and monotonic mean |pan| with per-step formula check; Width 0.2 is `cos(theta)` for radius 0.1/0.3/0.55; NaN/inf/negative Width equals Width 0 and 9/1e30/0.5 equals 0.2, finite. The existing Width-0 pan test is kept and also asserts the helper equals the old formula. No existing test had to change; Level 0 identity (width extremes, NaN) and block-size independence (width 0.1) tests in test_belt.cpp still pass unchanged.
+- Note: a non-finite Width falls back to 0 (sanitize default), not to the maximum.
+

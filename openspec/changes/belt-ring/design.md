@@ -26,7 +26,7 @@
 - `rng_`: exactly 3, unchanged (`u`, pan, back). `u` is the existing `nextRange(-1, 1)`; `semis = u * scatter` is unchanged for other grains. Belt grains discard the pan draw.
 - `beltRng_`: exactly 2, always (selection, then start angle).
 
-**At spawn (belt grain):** `r = clamp(R + u*w, 0.1, 0.55)`, length = Size, `turnsPerSec = meanMotionTurnsPerSec(r)`, `pan = clamp(r*cos(angle)/0.7, -1, 1)`.
+**At spawn (belt grain):** `r = clamp(R + u*w, 0.1, 0.55)`, length = Size, `turnsPerSec = meanMotionTurnsPerSec(r)`, `pan = clamp(cos(angle) * reach, -1, 1)`, `reach = r0 + (1 - r0) * sqrt(width / 0.2)`, `r0 = r / 0.7` (see section 8).
 
 **`control(dt * timeScale)`**, once per chunk after `setParams`: advances the angle and recomputes the gains of active belt grains. No ramp is needed: at 48 kHz the largest pan step (radius 0.1, Time 16) is about 0.0004 per chunk.
 
@@ -202,3 +202,13 @@ No migration. Roll back in reverse order (3, 2, 1). PR 1 alone already changes h
 
 - [ ] Confirm decision 2. It relaxes "Snap stays in scale"; the fallback is to set the 0.5 semis limit to 0.
 - [ ] Align the specs with decisions 2 to 8 before `sdd-tasks`.
+
+## 8. Follow-up: Width widens the stereo reach
+
+By ear, Width barely changed the pan: it only moved a grain's radius by +-Width, so at Width 0.006 the pan moved about +-0.009. Decision (user, final): Width widens the image.
+
+- `pan = clamp(cos(2*pi*angle) * reach, -1, 1)`, `reach = r0 + (1 - r0) * s`, `r0 = r / kPanReach (0.7)`, `s = sqrt(clamp(width / 0.2, 0, 1))`. Radius 0.3: reach 0.43 / 0.53 / 0.69 / 1.0 at Width 0 / 0.006 / 0.04 / 0.2.
+- `r0` uses the grain's own radius `r = R + u*w`, which keeps the per-grain variation and makes Width 0 identical to the old rule. The width term uses the ring's Width, not the grain's offset, so the spread is not counted twice (the radius offset only shifts `r0` by up to `w/0.7 * (1 - s)`).
+- The square root makes small widths audible (Width 0.006 is 3% of the range but 17% of the reach gain).
+- Evaluated as `r*c/0.7 + (1 - r0)*s*c` so that `s = 0` adds exactly 0.0 and Width 0 is bit-identical to the former expression.
+- No per-grain state: `panBeltGrain(grain, width)` receives the sanitised belt width from `params_` (spawn and `control()`), read only for live belt grains, so Level 0 is untouched. A live Width change re-pans active grains at the next chunk. No RNG draw changes.
