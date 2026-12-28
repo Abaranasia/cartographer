@@ -26,6 +26,9 @@ public:
     int selectedPlanet() const noexcept { return selected_; }
     void setSelectedPlanet(int index);
     std::function<void(int)> onSelectionChanged;
+    // Fires on every press or wheel over a planet (with its index), including the one already selected, so the
+    // editor can bring that planet's tab forward even though the selection did not change.
+    std::function<void(int)> onObjectPicked;
 
     // Map units visible from the centre to the edge of the shorter side.
     static constexpr double kMapExtent = 1.1;

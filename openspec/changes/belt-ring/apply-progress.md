@@ -45,3 +45,45 @@ Note: phases 3 and 4 shared one RED build because the new structs and functions 
 - Added one test at GrainCloud level (tests/test_grain_cloud.cpp, +36 lines): "Belt grains: the snapshot's live words equal an exact count from the spawn log, with Solar grains mixed in". Share 0.5, 2 s, sample-by-sample; every belt spawn (`lastSpawn().belt`, `.len`) is logged and the expected live count at each 32-sample tick (3000 checks) is recomputed independently as `i - t + 1 < len`. Asserts `live words == expected` exactly, `live <= activeGrains()`, and a non-vacuous maximum (>= 2).
 - RED: passes on first run by construction (no production change). Sensitivity shown by temporarily using `len + 1`: failed with `2 == 3`; reverted.
 - No production code changed. Full core suite, Release: 212 of 212 passed.
+
+---
+
+# PR2 Editor tabs (branch feat/belt-ring-tabs)
+
+Mode: Strict TDD. Store: hybrid. Status: phase 6 done (6.1 to 6.5, 5/5). PR3 not started.
+
+## Completed
+- 6.1/6.2: editor tests rewritten (6 new cases in `tests/plugin/test_plugin_editor.cpp`): per-tab fit at 760x560, 900x640, 1700x1200; exactly one active tab; visible knobs only (Planet 19, Belt 17, Comets 17); `setSelectedPlanet` activates Planet; manual switch leaves selection and parameters unchanged; parameter list equals `allExpectedIds` and all 23 knobs (hidden ones included) drive their own ID.
+- 6.3: `ObjectTab`, three radio `TextButton`s, `KnobPanel` (Belt: Level, Radius; Comets: Rate, Level), 16 px meter strip, 15 global knobs in the 5x3 grid, row height `min(84, (avail-182)/3)`. Hidden panels keep their attachments. Added test hooks `visibleKnobs()`, `allKnobs()`, `panelBounds()`, `meterBounds()`, `tabButton()`, `Knob::paramId()/slider()`, `PlanetInspector::knobs()`.
+- 6.4: `StarChart::onObjectPicked(int planet)` fires on every planet press and wheel; the editor shows Planet.
+- 6.5: plugin ctest 269/269, core ctest 212/212.
+
+## TDD Cycle Evidence
+| Task | Test file | Layer | Safety net | RED | GREEN | TRIANGULATE | REFACTOR |
+|------|-----------|-------|------------|-----|-----------|-------------|----------|
+| 6.1 | test_plugin_editor.cpp | Integration (real editor) | 264/264 | written first against missing API (`ObjectTab`, `setActiveTab`, `visibleKnobs`, ...); compile failure by construction, not built separately | `[editor]` 14 cases / 2421 assertions | 3 sizes x 3 tabs, 3 tabs for knob lists | constants named |
+| 6.2 | test_plugin_editor.cpp | Integration | 264/264 | same | pass after fixing test helper (`triggerClick` is async; used sync toggle) | 3 manual switches, 23 knobs | none needed |
+| 6.3 | test_plugin_editor.cpp | Integration | 264/264 | same | pass | planet 3 and 4 selection | none needed |
+| 6.4 | test_plugin_editor.cpp | Integration (real MouseEvent) | 264/264 | same | pass | press selected, press other, wheel, empty space | none needed |
+
+Mutation check: removing the `onObjectPicked` call in `mouseDown` fails "press on the already selected planet" (`activeTab() == planet`), restored afterwards.
+
+## Work Unit Evidence
+| Evidence | Value |
+|---|---|
+| Focused test | `CartographerPluginTests.exe "[editor]"` -> All tests passed (2421 assertions in 14 test cases) |
+| Full | `ctest --test-dir build-plugin -C Release` -> 100% passed out of 269; `ctest --test-dir build -C Release` -> 100% passed out of 212 |
+| Runtime harness | Editor test at 760x560, 900x640, 1700x1200 with real component layout and real MouseEvents |
+| Rollback | Revert `PluginEditor.h/.cpp`, `StarChart.h/.cpp`, `test_plugin_editor.cpp`; no parameter change |
+
+## Budget
+`git add -N` + `git diff --stat`: Source 213 + tests 238 = 451 changed lines (budget 800).
+
+## Deviations / notes
+- `onObjectPicked` carries the planet index (`std::function<void(int)>`); PR3 adds the ring gesture (a separate callback or a `-1` convention is its call).
+- `setPlanet` on the inspector is reached through `chart.onSelectionChanged`, which now also activates the Planet tab.
+- Test uses `setToggleState(true, sendNotificationSync)` to emulate a click, since `Button::triggerClick` posts an async message.
+- The old test "The star chart draws nothing for the belt" is untouched (belongs to PR3).
+
+## Flag for PR3
+- Belt panel at 760x560 is 314 x 168 px; inner width 298 px, knob row 128 px tall. `KnobPanel` already lays out `max(4, n)` slots per row, so 5 belt knobs get 59 px each in the same single row; just append Rocks, Size, Width to the `beltPanel_` spec list in `PluginEditor.cpp` (Level, Radius, Rocks, Size, Width). Update the Belt expected count 17 -> 20 in `kTabCases` and the 23-knob check to 26.
