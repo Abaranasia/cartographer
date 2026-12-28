@@ -91,9 +91,9 @@ PR1 trim plan if the forecast exceeds 800: split into PR1a (GrainCloud, buffer, 
 
 ## Phase 10: Manual by-ear and by-eye checks (before archive)
 
-- [ ] 10.1 New defaults against the approved belt, Solar at 0 and 0.3: narrower stereo image (pan +-0.43 at radius 0.3, +-0.14 at 0.1, against +-0.8), Width 0.006 shimmer, Snap 1 shimmer.
+- [x] 10.1 (user, 2026-12-28: sounds fine; after the Width pan-widening follow-up d7bbaa0 "it sounds better now"; not itemised for Solar 0 vs 0.3) New defaults against the approved belt, Solar at 0 and 0.3: narrower stereo image (pan +-0.43 at radius 0.3, +-0.14 at 0.1, against +-0.8), Width 0.006 shimmer, Snap 1 shimmer.
 - [ ] 10.2 Long grains: Size 600 at radius 0.1, Width 0.2 (3.4 to 4.2 s lag); no pitch flattening or clicks.
 - [ ] 10.3 Rocks 24 at Size 40: density and loudness acceptable, no clipping.
 - [ ] 10.4 Snap 1 with wide Width: the +-0.5 semis detune is pleasant (fallback: set the limit to 0).
-- [ ] 10.5 Gate closed: asteroids dim to 30%, keep moving, belt silent.
-- [ ] 10.6 Ring drag feel: edge grab, tie with a planet, wheel width, tab switching; at Time 1 the ring twinkles rather than orbits.
+- [x] 10.5 (user, 2026-12-28: ring and dimming work as expected) Gate closed: asteroids dim to 30%, keep moving, belt silent.
+- [x] 10.6 (user, 2026-12-28: gestures work as expected and the layout is excellent; the Time 1 twinkle was not specifically checked) Ring drag feel: edge grab, tie with a planet, wheel width, tab switching; at Time 1 the ring twinkles rather than orbits.
