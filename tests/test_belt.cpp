@@ -49,6 +49,23 @@ Out render(const EngineParams& p, double seconds, int block = 256)
     return o;
 }
 
+// The 48 published belt words after `seconds` of rendering (a whole number of 32-sample chunks).
+std::vector<std::uint32_t> beltWords(const EngineParams& p, double seconds, int block)
+{
+    Engine e;
+    e.prepare(kSr);
+    std::vector<float> l(static_cast<std::size_t>(block)), r(static_cast<std::size_t>(block));
+    const int total = static_cast<int>(seconds * kSr);
+    for (int done = 0; done < total;) {
+        const int m = std::min(block, total - done);
+        e.render(p, l.data(), r.data(), m);
+        done += m;
+    }
+    std::vector<std::uint32_t> w;
+    for (const auto& a : e.telemetry().beltSlot) w.push_back(a.load(std::memory_order_relaxed));
+    return w;
+}
+
 // A musical default: four planets, a lively Solar state.
 EngineParams richParams()
 {
@@ -87,46 +104,44 @@ TEST_CASE("Belt reference: a render of the default parameters is deterministic a
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Phase 2: the belt frame
+// Phase 2: the belt frame (density from Count and Size)
 // ---------------------------------------------------------------------------------------------------------------------
-TEST_CASE("AsteroidBelt: level 0 is the exact identity frame", "[belt]")
+TEST_CASE("AsteroidBelt: level 0 is the exact identity frame for any count and size", "[belt]")
 {
-    for (const double centre : {0.0, 2.38, -1.31, kNaN}) {
-        const auto f = asteroidBelt(0.0, centre);
+    for (const double count : {1.0, 24.0, 8.0, kNaN}) {
+        const auto f = asteroidBelt(0.0, count, 40.0);
         CHECK(f.densityAdd == 0.0);
         CHECK(f.levelAdd == 0.0);
-        CHECK(f.centreLog2 == 0.0);
     }
 }
 
-TEST_CASE("AsteroidBelt: the offsets are bounded by 40 grains/s and 0.25 level and grow with the level", "[belt]")
+TEST_CASE("AsteroidBelt: density is level * count / size, 40 at the defaults, capped at 600", "[belt]")
 {
-    const auto full = asteroidBelt(1.0, 1.0);
-    CHECK(full.densityAdd == Approx(kBeltMaxDensity));
+    const auto full = asteroidBelt(1.0, 8.0, 200.0);
+    CHECK(full.densityAdd == Approx(40.0));
     CHECK(full.levelAdd == Approx(kBeltMaxLevel));
-    CHECK(kBeltMaxDensity == 40.0);
-    CHECK(kBeltMaxLevel == 0.25);
-    const auto half = asteroidBelt(0.5, 1.0);
-    CHECK(half.densityAdd == Approx(20.0));
-    CHECK(half.levelAdd == Approx(0.125));
-    CHECK(half.centreLog2 == Approx(1.0));
+    CHECK(asteroidBelt(0.5, 8.0, 200.0).densityAdd == Approx(20.0)); // half at level 0.5
+    CHECK(asteroidBelt(0.5, 16.0, 200.0).densityAdd == Approx(40.0));
+    CHECK(asteroidBelt(0.5, 8.0, 200.0).levelAdd == Approx(0.125));
+    CHECK(asteroidBelt(1.0, 24.0, 40.0).densityAdd == Approx(600.0)); // not reduced to 200
+    CHECK(kBeltMaxDensity == 600.0);
+    for (const double count : {-3.0, 0.0, 99.0, 1e9, kNaN, kInf}) {
+        for (const double size : {-1.0, 0.0, 1.0, 1e9, kNaN, kInf}) {
+            const auto f = asteroidBelt(1.0, count, size);
+            INFO("count " << count << " size " << size);
+            CHECK(f.densityAdd > 0.0);
+            CHECK(f.densityAdd <= kBeltMaxDensity);
+        }
+    }
+    CHECK(asteroidBelt(1.0, kNaN, kNaN).densityAdd == Approx(40.0)); // NaN falls back to the defaults
     for (const double level : {-3.0, 2.0, 1e9, kInf, -kInf, kNaN}) {
-        const auto f = asteroidBelt(level, 0.5);
+        const auto f = asteroidBelt(level, 24.0, 40.0);
         INFO("level " << level);
         CHECK(f.densityAdd >= 0.0);
         CHECK(f.densityAdd <= kBeltMaxDensity);
         CHECK(f.levelAdd >= 0.0);
         CHECK(f.levelAdd <= kBeltMaxLevel);
     }
-}
-
-TEST_CASE("AsteroidBelt: a non-finite or out-of-range centre is sanitised to a finite value in +-2.5 octaves", "[belt]")
-{
-    CHECK(asteroidBelt(1.0, kNaN).centreLog2 == 0.0);
-    CHECK(asteroidBelt(1.0, 99.0).centreLog2 == Approx(2.5));
-    CHECK(asteroidBelt(1.0, kInf).centreLog2 == 0.0); // non-finite falls back to no transposition
-    CHECK(asteroidBelt(1.0, -99.0).centreLog2 == Approx(-2.5));
-    CHECK(asteroidBelt(1.0, 1.25).centreLog2 == Approx(1.25));
 }
 
 namespace {
@@ -146,33 +161,29 @@ TEST_CASE("applyBelt: a zero offset leaves the grain parameters untouched", "[be
     for (const double inten : {0.0, 0.7}) {
         const auto before = solarBaseline(inten);
         auto g = before;
-        applyBelt(asteroidBelt(0.0, 2.0), g);
+        applyBelt(asteroidBelt(0.0, 8.0, 200.0), g);
         CHECK(g.density == before.density);
         CHECK(g.level == before.level);
         CHECK(g.sizeMs == before.sizeMs);
         CHECK(g.pitchScatterSemitones == before.pitchScatterSemitones);
-        CHECK(g.pitchCentreLog2 == 0.0f);
-        CHECK(g.pitchCentreShare == 0.0f);
+        CHECK(g.belt.share == 0.0f);
     }
 }
 
 TEST_CASE("applyBelt: adds density and level, leaves size and scatter, and sets the belt share", "[belt]")
 {
     auto g = solarBaseline(0.0);
-    applyBelt(asteroidBelt(1.0, 1.5), g);
+    applyBelt(asteroidBelt(1.0, 8.0, 200.0), g);
     CHECK(g.density == Approx(43.0f));
     CHECK(g.level == Approx(0.55f));
     CHECK(g.sizeMs == solarBaseline(0.0).sizeMs);
     CHECK(g.pitchScatterSemitones == solarBaseline(0.0).pitchScatterSemitones);
-    CHECK(g.pitchCentreLog2 == Approx(1.5f));
-    CHECK(g.pitchCentreShare == Approx(40.0 / 43.0));
+    CHECK(g.belt.share == Approx(40.0 / 43.0));
 
-    // A different Solar state: same offsets, a smaller share, size and scatter still untouched.
-    auto h = solarBaseline(1.0);
-    applyBelt(asteroidBelt(0.5, -1.0), h);
+    auto h = solarBaseline(1.0); // a different Solar state: same offsets, a smaller share
+    applyBelt(asteroidBelt(0.5, 8.0, 200.0), h);
     CHECK(h.density == Approx(63.0f));
-    CHECK(h.pitchCentreShare == Approx(20.0 / 63.0));
-    CHECK(h.pitchCentreLog2 == Approx(-1.0f));
+    CHECK(h.belt.share == Approx(20.0 / 63.0));
     CHECK(h.sizeMs == solarBaseline(1.0).sizeMs);
     CHECK(h.pitchScatterSemitones == solarBaseline(1.0).pitchScatterSemitones);
 }
@@ -181,68 +192,89 @@ TEST_CASE("applyBelt: the level is capped at 1 and never lowered", "[belt]")
 {
     auto g = solarBaseline(0.0);
     g.level = 0.9f;
-    applyBelt(asteroidBelt(1.0, 0.0), g);
+    applyBelt(asteroidBelt(1.0, 8.0, 200.0), g);
     CHECK(g.level == Approx(1.0f));
     auto h = solarBaseline(0.0);
     h.level = 1.0f;
-    applyBelt(asteroidBelt(1.0, 0.0), h);
+    applyBelt(asteroidBelt(1.0, 8.0, 200.0), h);
     CHECK(h.level == 1.0f);
 }
 
-TEST_CASE("applyBelt: the share is taken after the Solar and comet terms and ignores the flare", "[belt]")
+TEST_CASE("applyBelt: the share follows the Solar and comet terms; the total density is clamped to 800", "[belt]")
 {
-    // Density already holds the Solar baseline plus a full comet boost (30): the belt adds 40 on top.
     auto g = solarBaseline(0.0);
-    g.density += 30.0f;
-    applyBelt(asteroidBelt(1.0, 1.0), g);
+    g.density += 30.0f; // Solar baseline plus a full comet boost: the belt adds 40 on top
+    applyBelt(asteroidBelt(1.0, 8.0, 200.0), g);
     CHECK(g.density == Approx(73.0f));
-    CHECK(g.pitchCentreShare == Approx(40.0 / 73.0));
-    // The offset itself does not depend on the Solar state (a flare only raises the baseline).
-    auto calm = solarBaseline(0.0), flare = solarBaseline(1.0);
-    applyBelt(asteroidBelt(0.5, 1.0), calm);
-    applyBelt(asteroidBelt(0.5, 1.0), flare);
-    CHECK(calm.density - solarBaseline(0.0).density == Approx(20.0f));
-    CHECK(flare.density - solarBaseline(1.0).density == Approx(20.0f));
+    CHECK(g.belt.share == Approx(40.0 / 73.0));
+
+    auto big = solarBaseline(1.0);
+    big.density += 30.0f; // 73 + 600
+    applyBelt(asteroidBelt(1.0, 24.0, 40.0), big);
+    CHECK(big.density == Approx(673.0f)); // below the clamp
+    auto over = solarBaseline(0.0);
+    over.density = 500.0f;
+    applyBelt(asteroidBelt(1.0, 24.0, 40.0), over);
+    CHECK(over.density == Approx(kMaxGrainDensity));
+    CHECK(over.belt.share == Approx(600.0 / 1100.0));
 }
 
-TEST_CASE("applyBelt: the effective centre (share * centre) is 0 at level 0 and grows continuously from it", "[belt]")
+TEST_CASE("applyBelt: a 0 to 0.05 level ramp moves the effective centre <= 0.02 semitones per chunk at the defaults only", "[belt]")
 {
-    const double centre = 2.38; // radius 0.1, unsnapped
-    double prev = 0.0;
-    for (const double level : {0.0, 0.001, 0.01, 0.1, 1.0}) {
-        auto g = solarBaseline(0.0);
-        applyBelt(asteroidBelt(level, centre), g);
-        const double eff = static_cast<double>(g.pitchCentreShare) * static_cast<double>(g.pitchCentreLog2);
-        INFO("level " << level);
-        if (level == 0.0) {
-            CHECK(eff == 0.0);
-        } else {
-            CHECK(eff > prev);
-        }
-        prev = eff;
-    }
-    auto tiny = solarBaseline(0.0), full = solarBaseline(0.0);
-    applyBelt(asteroidBelt(0.001, centre), tiny);
-    applyBelt(asteroidBelt(1.0, centre), full);
-    CHECK(static_cast<double>(tiny.pitchCentreShare) * tiny.pitchCentreLog2
-          < 0.05 * static_cast<double>(full.pitchCentreShare) * full.pitchCentreLog2);
-}
-
-TEST_CASE("applyBelt: a 0 to 0.05 level ramp over 1 s moves the effective centre <= 0.02 semitones per chunk", "[belt]")
-{
-    const double centre = 2.38;
+    const double centre = orbitToLog2Ratio(0.1); // free pitch of the narrowest ring
     const int chunks = static_cast<int>(kSr / 32.0);
-    double prevEff = 0.0, worst = 0.0;
-    for (int c = 1; c <= chunks; ++c) {
-        auto g = solarBaseline(0.0); // worst case: the lowest baseline density (3 grains/s)
-        applyBelt(asteroidBelt(0.05 * c / chunks, centre), g);
-        const double eff = static_cast<double>(g.pitchCentreShare) * static_cast<double>(g.pitchCentreLog2) * 12.0;
-        worst = std::max(worst, std::fabs(eff - prevEff));
-        prevEff = eff;
+    auto worstStep = [&](double count, double sizeMs) {
+        double prevEff = 0.0, worst = 0.0;
+        for (int c = 1; c <= chunks; ++c) {
+            auto g = solarBaseline(0.0); // worst case: the lowest baseline density (3 grains/s)
+            applyBelt(asteroidBelt(0.05 * c / chunks, count, sizeMs), g);
+            const double eff = static_cast<double>(g.belt.share) * centre * 12.0;
+            worst = std::max(worst, std::fabs(eff - prevEff));
+            prevEff = eff;
+        }
+        CHECK(prevEff > 0.1); // the ramp really moved the centre
+        return worst;
+    };
+    const double atDefaults = worstStep(8.0, 200.0);
+    CHECK(atDefaults <= 0.02);
+    CHECK(atDefaults > 0.0);
+    CHECK(worstStep(24.0, 40.0) > 0.02); // no per-chunk limit is promised off the defaults
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Telemetry word
+// ---------------------------------------------------------------------------------------------------------------------
+TEST_CASE("packBeltSlot / unpackBeltSlot: round trip, bit layout, zero word is empty", "[belt]")
+{
+    CHECK(unpackBeltSlot(0u).live == false);
+    CHECK(packBeltSlot(BeltSlot{}) == 0u); // a dead slot packs to the all-zero word
+    CHECK(packBeltSlot(BeltSlot{false, 0.9f, 0.4f, 0.3f}) == 0u);
+    for (const float age : {0.0f, 0.25f, 0.5f, 1.0f}) {
+        for (const float angle : {0.0f, 0.1f, 0.5f, 0.999f}) {
+            for (const float radius : {0.1f, 0.3f, 0.55f}) {
+                const auto w = packBeltSlot(BeltSlot{true, age, angle, radius});
+                const auto s = unpackBeltSlot(w);
+                INFO("age " << age << " angle " << angle << " radius " << radius);
+                CHECK((w >> 31) == 1u);
+                CHECK(s.live);
+                CHECK(s.age01 == Approx(age).margin(1.0 / 255.0));
+                CHECK(s.angleTurns == Approx(angle).margin(1.0 / 4096.0));
+                CHECK(s.radius == Approx(radius).margin(0.45 / 2047.0));
+            }
+        }
     }
-    CHECK(prevEff > 0.1);  // the ramp really moved the centre
-    CHECK(worst <= 0.02);
-    CHECK(worst > 0.0);
+    // Field positions: age 30..23, angle 22..11, radius 10..0.
+    CHECK(((packBeltSlot(BeltSlot{true, 1.0f, 0.0f, 0.1f}) >> 23) & 0xFFu) == 255u);
+    CHECK(((packBeltSlot(BeltSlot{true, 0.0f, 0.5f, 0.1f}) >> 11) & 0xFFFu) == 2048u);
+    CHECK((packBeltSlot(BeltSlot{true, 0.0f, 0.0f, 0.55f}) & 0x7FFu) == 2047u);
+    // Out-of-range and non-finite input stays inside the fields.
+    const auto wild = unpackBeltSlot(packBeltSlot(BeltSlot{true, 9.0f, 7.25f, 5.0f}));
+    CHECK(wild.age01 == 1.0f);
+    CHECK(wild.angleTurns == Approx(0.25f).margin(1.0 / 4096.0));
+    CHECK(wild.radius == Approx(0.55f));
+    const auto nan = unpackBeltSlot(packBeltSlot(BeltSlot{true, std::nanf(""), std::nanf(""), std::nanf("")}));
+    CHECK(nan.age01 >= 0.0f);
+    CHECK(nan.radius >= 0.1f);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -309,6 +341,28 @@ TEST_CASE("Engine belt: level 0 equals the default parameters at any radius, wit
     }
 }
 
+TEST_CASE("Engine belt: level 0 equals the default render for any count, size, width and radius (NaN included)", "[engine][belt]")
+{
+    constexpr float kNaNf = std::numeric_limits<float>::quiet_NaN();
+    for (const bool comets : {false, true}) {
+        const auto base = comets ? cometParams() : richParams();
+        const auto ref = render(base, 10.0);
+        REQUIRE(testutil::peak(ref.l) > 0.01f);
+        const float nan = kNaNf;
+        const float sets[][4] = {{1, 40, 0, 0.1f}, {24, 600, 0.2f, 0.3f}, {8, 200, 0.006f, 0.55f}, {nan, nan, nan, nan}, {1e9f, -5, 9, 0.3f}};
+        for (const auto& v : sets) {
+            auto p = base;
+            p.beltLevel = 0.0f;
+            p.beltCount = v[0];
+            p.beltSizeMs = v[1];
+            p.beltWidth = v[2];
+            p.beltRadius = v[3];
+            INFO("comets " << comets << " count " << v[0] << " size " << v[1] << " width " << v[2] << " radius " << v[3]);
+            CHECK(sameBits(render(p, 10.0), ref));
+        }
+    }
+}
+
 TEST_CASE("Engine belt: a raised level is audible, with Grains at 0 too", "[engine][belt]")
 {
     auto off = richParams();
@@ -331,11 +385,17 @@ TEST_CASE("Engine belt: bit-identical for any host block size, reset() equals a 
     auto p = richParams();
     p.beltLevel = 0.8f;
     p.beltRadius = 0.15f;
+    p.beltCount = 12.0f;
+    p.beltSizeMs = 120.0f;
+    p.beltWidth = 0.1f;
     const auto ref = render(p, 5.0, 4096);
     REQUIRE(testutil::peak(ref.l) > 0.01f);
-    for (const int block : {1, 7, 32, 33, 256}) {
+    const auto refWords = beltWords(p, 5.0, 4096);
+    CHECK(std::count_if(refWords.begin(), refWords.end(), [](std::uint32_t w) { return (w >> 31) != 0u; }) > 0);
+    for (const int block : {1, 7, 32, 33, 256, 4096}) {
         INFO("block " << block);
         CHECK(sameBits(render(p, 5.0, block), ref));
+        CHECK(beltWords(p, 5.0, block) == refWords); // the published state is also independent of the host block size
     }
 
     Engine e;
@@ -495,4 +555,141 @@ TEST_CASE("Engine belt: 60 s at level 1, radius 0.1, maximum Solar and Time Scal
     CHECK(testutil::allFinite(o.r));
     CHECK(testutil::peak(o.l) > 0.01f);
     CHECK(testutil::peak(o.l) <= 1.0f);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Belt ring: telemetry and extremes
+// ---------------------------------------------------------------------------------------------------------------------
+namespace {
+struct Polled {
+    Out out;
+    int maxLive = 0, chunks = 0;
+    double meanLive = 0.0;
+    bool bounded = true; // every word decodes to age 0..1, angle [0,1), radius 0.1..0.55, and a clear flag leaves no payload
+    std::vector<std::uint32_t> last;
+};
+
+// Renders chunk by chunk (32 samples) and reads the telemetry after each one. `bypass` switches the publisher off.
+Polled polled(const EngineParams& p, double seconds, bool bypass = false)
+{
+    Engine e;
+    e.prepare(kSr);
+    e.setBeltTelemetry(!bypass);
+    Polled o;
+    float l[32], r[32];
+    long liveSum = 0;
+    const int chunks = static_cast<int>(seconds * kSr / 32.0);
+    for (int c = 0; c < chunks; ++c) {
+        e.render(p, l, r, 32);
+        o.out.l.insert(o.out.l.end(), l, l + 32);
+        o.out.r.insert(o.out.r.end(), r, r + 32);
+        int live = 0;
+        for (const auto& a : e.telemetry().beltSlot) {
+            const auto w = a.load(std::memory_order_relaxed);
+            const auto s = unpackBeltSlot(w);
+            if (w == 0u) continue;
+            live += s.live ? 1 : 0;
+            o.bounded = o.bounded && s.live && s.age01 >= 0.0f && s.age01 <= 1.0f && s.angleTurns >= 0.0f && s.angleTurns < 1.0f &&
+                        s.radius >= 0.1f - 1e-6f && s.radius <= 0.55f + 1e-6f;
+        }
+        o.maxLive = std::max(o.maxLive, live);
+        liveSum += live;
+    }
+    o.chunks = chunks;
+    o.meanLive = static_cast<double>(liveSum) / chunks;
+    for (const auto& a : e.telemetry().beltSlot) o.last.push_back(a.load(std::memory_order_relaxed));
+    return o;
+}
+} // namespace
+
+TEST_CASE("Engine belt: 60 s at the extremes stays finite and the telemetry stays bounded", "[engine][belt]")
+{
+    for (const float size : {40.0f, 600.0f}) {
+        auto p = richParams();
+        p.solarActivity = 1.0f;
+        p.timeScale = 16.0f;
+        p.grainLevel = 1.0f;
+        p.beltLevel = 1.0f;
+        p.beltCount = 24.0f;
+        p.beltSizeMs = size;
+        p.beltWidth = 0.2f;
+        p.beltRadius = 0.1f;
+        p.cometRate = 1.0f;
+        const auto o = polled(p, 60.0);
+        INFO("size " << size);
+        CHECK(testutil::allFinite(o.out.l));
+        CHECK(testutil::allFinite(o.out.r));
+        CHECK(testutil::peak(o.out.l) > 0.01f);
+        CHECK(testutil::peak(o.out.l) <= 1.0f);
+        CHECK(o.maxLive > 0);
+        CHECK(o.maxLive <= kMaxGrains);
+        CHECK(o.bounded);
+    }
+}
+
+TEST_CASE("Engine belt: the ring shows real live grains only (about Count of them), none at level 0", "[engine][belt]")
+{
+    auto p = grainsOnly();
+    p.beltLevel = 1.0f;
+    p.beltCount = 24.0f;
+    p.beltSizeMs = 40.0f;
+    const auto dense = polled(p, 20.0);
+    CHECK(dense.meanLive > 20.0); // 24 rocks of 40 ms at 600 grains/s
+    CHECK(dense.meanLive < 28.0);
+    CHECK(dense.bounded);
+    p.beltCount = 3.0f;
+    p.beltSizeMs = 200.0f;
+    const auto few = polled(p, 20.0);
+    CHECK(few.meanLive > 2.0);
+    CHECK(few.meanLive < 4.0); // never the Count itself, the live grains
+    CHECK(few.maxLive < 12);
+    p.beltLevel = 0.0f;
+    const auto off = polled(p, 10.0);
+    CHECK(off.maxLive == 0);
+    CHECK(std::all_of(off.last.begin(), off.last.end(), [](std::uint32_t w) { return w == 0u; }));
+}
+
+TEST_CASE("Engine belt: bypassing the telemetry publisher leaves the audio bit-identical", "[engine][belt]")
+{
+    auto p = richParams();
+    p.beltLevel = 0.8f;
+    p.beltCount = 12.0f;
+    const auto on = polled(p, 4.0), off = polled(p, 4.0, true);
+    CHECK(on.maxLive > 0);
+    CHECK(off.maxLive == 0); // nothing was published
+    CHECK(sameBits(on.out, off.out));
+}
+
+TEST_CASE("Engine belt: with the gate closed the belt is silent, the grains keep moving and droneGate falls to 0", "[engine][belt]")
+{
+    auto p = grainsOnly();
+    p.droneAlwaysOn = false; // no key held
+    p.droneLevel = 1.0f;
+    p.beltLevel = 1.0f;
+    p.beltRadius = 0.2f;
+    Engine e;
+    e.prepare(kSr);
+    std::vector<float> l(48000), r(48000);
+    for (int s = 0; s < 10; ++s) e.render(p, l.data(), r.data(), 48000);
+    CHECK(e.telemetry().droneGate.load() == 0.0f);
+    CHECK(testutil::peak(l) == 0.0f);
+    auto live = [&] {
+        std::vector<std::uint32_t> w;
+        for (const auto& a : e.telemetry().beltSlot)
+            if ((a.load() >> 31) != 0u) w.push_back(a.load());
+        return w;
+    };
+    const auto before = live();
+    e.render(p, l.data(), r.data(), 2400);
+    const auto after = live();
+    CHECK(before.size() > 0);
+    CHECK(after.size() > 0);
+    CHECK(before != after); // spawning and motion go on while the gate is closed
+    CHECK(testutil::peak(l) == 0.0f);
+
+    p.droneAlwaysOn = true;
+    Engine open;
+    open.prepare(kSr);
+    for (int s = 0; s < 3; ++s) open.render(p, l.data(), r.data(), 48000);
+    CHECK(open.telemetry().droneGate.load() == 1.0f);
 }

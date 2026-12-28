@@ -92,6 +92,9 @@ struct EngineParams {
     float cometLevel = 0.6f;     // sweep depth, bell velocity and grain boost of a comet; 0 = silent and neutral
     float beltLevel = 0.0f;      // 0 = no belt (the engine is then bit-identical to one without the feature), 1 = dense and bright
     float beltRadius = 0.3f;     // belt ring radius, map units: the belt grain pitch follows the planet mapping (0.3 = no transposition)
+    float beltCount = 8.0f;      // mean number of live belt grains at level 1 (1..24); read only while beltLevel > 0
+    float beltSizeMs = 200.0f;   // belt grain length, 40..600 ms; read only while beltLevel > 0
+    float beltWidth = 0.006f;    // ring half-width in map units (0..0.2): the pitch spread; read only while beltLevel > 0
     std::array<PlanetParams, kMaxPlanets> planets{};
 };
 
@@ -137,6 +140,8 @@ struct EngineTelemetry {
     std::atomic<std::uint32_t> cometCount{0};     // comets started since the last reset / reseed
     std::atomic<std::uint32_t> cometBellCount{0}; // comet bells that actually sounded (a full voice pool skips them)
     std::atomic<float> lastCometBellHz{0.0f};
+    // The belt ring: one packed word per grain pool slot (see packBeltSlot), 0 = empty. Written once per chunk.
+    std::atomic<std::uint32_t> beltSlot[kMaxGrains] = {};
     // Orbit clock published for state saving. Guarded by a sequence counter (odd while the audio thread writes).
     std::atomic<std::uint32_t> orbitClockSeq{0};
     std::atomic<double> orbitClock[kMaxPlanets] = {};
@@ -168,6 +173,8 @@ public:
     void render(const EngineParams& p, float* left, float* right, int n) noexcept;
 
     const EngineTelemetry& telemetry() const noexcept { return telemetry_; }
+    // Diagnostic: switches the belt word publisher off (the audio is the same either way). On by default.
+    void setBeltTelemetry(bool on) noexcept { publishBelt_ = on; }
 
     // Orbit clock hand-over. setOrbitClock may be called from one non-audio thread at a time (lock-free); the
     // audio thread applies it at the next 32-sample control boundary (non-finite values become 0, others are
@@ -203,6 +210,7 @@ private:
     int lastSeed_ = 0;
     int lastParamMode_ = -1;
     bool prevForce_ = false;
+    bool publishBelt_ = true;
     int chunkPos_ = 0; // position inside the global 32-sample control grid
     double time_ = 0.0;
 
