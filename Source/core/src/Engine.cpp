@@ -94,6 +94,7 @@ void Engine::reset()
     peakL_ = peakR_ = 0.0f;
     sDrone_.snap(0.0);
     sBells_.snap(0.0);
+    for (auto& w : telemetry_.beltSlot) w.store(0u, std::memory_order_relaxed);
 }
 
 void Engine::setOrbitClock(const OrbitClock& clock) noexcept
@@ -494,11 +495,22 @@ void Engine::controlChunk(const EngineParams& p) noexcept
         gp.level = static_cast<float>(addOffset(static_cast<double>(gp.level), kCometGrainLevel * b, 1.0));
     }
     const double beltLevel = sanitize(p.beltLevel, 0.0, 1.0, 0.0);
-    if (beltLevel > 0.0) { // the belt retunes a share of the grains and adds density and level; skipped entirely at 0
-        const double radius = sanitize(p.beltRadius, kMinOrbitRadius, kMaxOrbitRadius, 0.3);
-        applyBelt(asteroidBelt(beltLevel, xf_.map(orbitToLog2Ratio(radius), snap)), gp);
+    if (beltLevel > 0.0) { // the belt retunes a share of the grains and adds density and level; its fields are read only here
+        const double count = sanitize(p.beltCount, 1.0, 24.0, 8.0);
+        const double sizeMs = sanitize(p.beltSizeMs, 40.0, 600.0, 200.0);
+        gp.belt.radius = static_cast<float>(sanitize(p.beltRadius, kMinOrbitRadius, kMaxOrbitRadius, 0.3));
+        gp.belt.width = static_cast<float>(sanitize(p.beltWidth, 0.0, 0.2, 0.006));
+        gp.belt.sizeMs = static_cast<float>(sizeMs);
+        gp.belt.snap = static_cast<float>(snap);
+        fillBeltTable(xf_, gp.belt); // once per chunk: the 17 snapped pitches across the ring
+        applyBelt(asteroidBelt(beltLevel, count, sizeMs), gp);
     }
     grains_.setParams(gp);
+    grains_.control(dt * timeScale); // the belt grains turn on the global grid, like the planets
+    BeltSlot slots[kMaxGrains];
+    grains_.snapshot(slots);
+    if (publishBelt_)
+        for (int i = 0; i < kMaxGrains; ++i) telemetry_.beltSlot[i].store(packBeltSlot(slots[i]), std::memory_order_relaxed);
     MasterParams mp;
     mp.reverbMix = p.reverbMix;
     mp.reverbSize = p.reverbSize;

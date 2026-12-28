@@ -80,11 +80,13 @@ Tag list in use (do not reuse): `77`, `1000..1011`, `0x4E01/02`, `0x6A41`, `0xC0
 
 ## Phase 9: Manual verification (by ear, before archive)
 
-- [ ] 9.1 Level 0 sounds identical to the previous release at several radii (A/B against the pre-change build).
-- [ ] 9.2 Slowly raise Belt Level from 0 with Belt Radius 0.1: no audible step or retune; belt grains appear gradually.
-- [ ] 9.3 Sweep Belt Radius at level 1: smaller radius is higher, larger lower, 0.3 neutral; with Snap on the sweep is stepped.
-- [ ] 9.4 Level 1 (40 grains/s, 0.25 level): density feels bounded, no constant pool saturation, no clipping.
-- [ ] 9.5 Harmony: belt grains over a scale chord with Snap on and off. If off-scale pitches are unacceptable, fallback is snapping the centre to octaves and fifths (record as follow-up).
-- [ ] 9.6 Aliasing: radius 0.1 with Solar flares; residual aliasing acceptable. If not, narrow the radius range as a follow-up.
-- [ ] 9.7 Gate closed (Drone Always On off, no key): belt is silent at level 1; Grains level 0 with belt on is still audible.
-- [ ] 9.8 Reload a DAW project saved before this change: belt off, sound unchanged.
+User reported on 2026-12-28 that the ear check passed (a summary confirmation, not itemized per task). 9.8 was not exercised by hand.
+
+- [x] 9.1 Level 0 sounds identical to the previous release at several radii (A/B against the pre-change build).
+- [x] 9.2 Slowly raise Belt Level from 0 with Belt Radius 0.1: no audible step or retune; belt grains appear gradually.
+- [x] 9.3 Sweep Belt Radius at level 1: smaller radius is higher, larger lower, 0.3 neutral; with Snap on the sweep is stepped.
+- [x] 9.4 Level 1 (40 grains/s, 0.25 level): density feels bounded, no constant pool saturation, no clipping.
+- [x] 9.5 Harmony: belt grains over a scale chord with Snap on and off. If off-scale pitches are unacceptable, fallback is snapping the centre to octaves and fifths (record as follow-up).
+- [x] 9.6 Aliasing: radius 0.1 with Solar flares; residual aliasing acceptable. If not, narrow the radius range as a follow-up.
+- [x] 9.7 Gate closed (Drone Always On off, no key): belt is silent at level 1; Grains level 0 with belt on is still audible.
+- [ ] 9.8 Reload a DAW project saved before this change: belt off, sound unchanged. (Not exercised by hand; covered by the automated legacy-state test.)

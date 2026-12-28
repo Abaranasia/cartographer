@@ -1,13 +1,21 @@
 #include <cartographer/GrainCloud.h>
 
+#include <cartographer/Kepler.h>
+#include <cartographer/Scales.h>
+
 #include <algorithm>
 #include <cmath>
 
 namespace cartographer {
 
 namespace {
-constexpr double kMaxCentreLog2 = 2.5;        // belt grains are transposed at most +2.5 octaves, scatter included
+constexpr double kMaxBeltLog2 = 2.5;          // belt grains are transposed at most +2.5 octaves, detune included
 constexpr int kMaxTaps = 6;
+constexpr double kBufferSeconds = 4.25;       // history held: a 600 ms belt grain at the +2.5 octave cap needs about 4.19 s
+constexpr double kRingMinRadius = 0.1, kRingMaxRadius = 0.55, kRingMaxWidth = 0.2; // the map limits of the ring
+constexpr double kBeltMinMs = 40.0, kBeltMaxMs = 600.0;
+constexpr double kDetuneLog2 = 0.5 / 12.0;    // largest detune around a scale step (half a semitone)
+constexpr double kPanReach = 0.7;             // ring x that pans fully to one side
 constexpr std::uint64_t kBeltStream = 0xA57E; // selection of belt grains (tags in use: 77, 1000..1011, 0x4E01/02, 0x6A41, ...)
 }
 
@@ -15,7 +23,7 @@ void GrainCloud::prepare(double sampleRate, std::uint64_t seed)
 {
     sr_ = std::max(sampleRate, 8000.0);
     std::size_t len = 1;
-    while (static_cast<double>(len) < 2.5 * sr_) len <<= 1;
+    while (static_cast<double>(len) < kBufferSeconds * sr_) len <<= 1;
     buf_.assign(len, 0.0f);
     mask_ = static_cast<std::int64_t>(len) - 1;
     levelSm_.setup(sr_, 0.05);
@@ -40,16 +48,62 @@ void GrainCloud::reset() noexcept
     scheduled_ = false;
     maxTaps_ = 1;
     minMargin_ = 1e18;
+    attempts_ = 0;
+    lastSpawn_ = GrainSpawn{};
+}
+
+void beltEdgesLog2(double radius, double width, double& hi, double& lo) noexcept
+{
+    const double r = sanitize(radius, kRingMinRadius, kRingMaxRadius, 0.3);
+    const double w = sanitize(width, 0.0, kRingMaxWidth, 0.0);
+    hi = orbitToLog2Ratio(std::clamp(r - w, kRingMinRadius, kRingMaxRadius));
+    lo = orbitToLog2Ratio(std::clamp(r + w, kRingMinRadius, kRingMaxRadius));
 }
 
 void GrainCloud::setParams(const GrainParams& p) noexcept
 {
-    params_.density = static_cast<float>(sanitize(p.density, 0.0, 200.0, 0.0));
+    params_.density = static_cast<float>(sanitize(p.density, 0.0, kMaxGrainDensity, 0.0));
     params_.sizeMs = static_cast<float>(sanitize(p.sizeMs, 5.0, 500.0, 80.0));
     params_.pitchScatterSemitones = static_cast<float>(sanitize(p.pitchScatterSemitones, 0.0, 24.0, 0.0));
     params_.level = static_cast<float>(sanitize(p.level, 0.0, 1.0, 0.0));
-    params_.pitchCentreLog2 = static_cast<float>(sanitize(p.pitchCentreLog2, -kMaxCentreLog2, kMaxCentreLog2, 0.0));
-    params_.pitchCentreShare = static_cast<float>(sanitize(p.pitchCentreShare, 0.0, 1.0, 0.0));
+    auto& b = params_.belt;
+    b.share = static_cast<float>(sanitize(p.belt.share, 0.0, 1.0, 0.0));
+    b.radius = static_cast<float>(sanitize(p.belt.radius, kRingMinRadius, kRingMaxRadius, 0.3));
+    b.width = static_cast<float>(sanitize(p.belt.width, 0.0, kRingMaxWidth, 0.0));
+    b.sizeMs = static_cast<float>(sanitize(p.belt.sizeMs, kBeltMinMs, kBeltMaxMs, 200.0));
+    b.snap = static_cast<float>(sanitize(p.belt.snap, 0.0, 1.0, 0.0));
+    for (std::size_t k = 0; k < b.snappedLog2.size(); ++k)
+        b.snappedLog2[k] = static_cast<float>(sanitize(p.belt.snappedLog2[k], -kMaxBeltLog2 - 2.0, kMaxBeltLog2 + 2.0, 0.0));
+}
+
+void GrainCloud::panBeltGrain(Grain& g) noexcept
+{
+    double l, r;
+    panGains(std::clamp(g.radius * std::cos(kTwoPi * g.angle) / kPanReach, -1.0, 1.0), l, r);
+    g.gainL = l * g.norm;
+    g.gainR = r * g.norm;
+}
+
+void GrainCloud::control(double scaledDt) noexcept
+{
+    const double dt = sanitize(scaledDt, 0.0, 1e3, 0.0);
+    for (auto& g : grains_) {
+        if (!g.active || !g.belt) continue;
+        g.angle += g.turnsPerSec * dt;
+        g.angle -= std::floor(g.angle);
+        panBeltGrain(g);
+    }
+}
+
+void GrainCloud::snapshot(BeltSlot (&out)[kMaxGrains]) const noexcept
+{
+    for (int i = 0; i < kMaxGrains; ++i) {
+        const auto& g = grains_[i];
+        const bool live = g.active && g.belt;
+        out[i] = live ? BeltSlot{true, static_cast<float>(g.age) / static_cast<float>(g.len), static_cast<float>(g.angle),
+                                 static_cast<float>(g.radius)}
+                      : BeltSlot{};
+    }
 }
 
 int GrainCloud::activeGrains() const noexcept
@@ -74,28 +128,54 @@ void GrainCloud::spawn() noexcept
             slot = &g;
             break;
         }
-    // Always advance the RNG identically, even when the pool is full, for determinism.
+    // Always advance both streams identically, even when the pool is full, for determinism: the main stream draws 3
+    // values, the belt stream 2 (selection, ring start angle).
+    const std::int64_t attempt = attempts_++;
     const double scatter = static_cast<double>(params_.pitchScatterSemitones);
-    const double semis = rng_.nextRange(-1.0, 1.0) * scatter;
+    const double u = rng_.nextRange(-1.0, 1.0);
+    const double semis = u * scatter;
     const double pan = rng_.nextRange(-0.8, 0.8);
     const double back = rng_.nextRange(0.0, 0.8);
     const double beltDraw = beltRng_.nextDouble();
+    const double angleDraw = beltRng_.nextDouble();
     if (slot == nullptr) return;
-    const int len = std::max(8, static_cast<int>(params_.sizeMs * 0.001 * sr_));
-    // Belt grains carry the pitch centre, capped at +2.5 octaves (scatter included) and so that the grain's whole read
-    // span (2 * len * inc samples of history) fits in the buffer. All other grains keep their pitch and one tap.
-    const bool belt = beltDraw < static_cast<double>(params_.pitchCentreShare);
+    const auto& bp = params_.belt;
+    const double share = static_cast<double>(bp.share);
+    const bool belt = beltDraw < share;
+    const double solarSec = static_cast<double>(params_.sizeMs) * 0.001;
+    const double beltSec = static_cast<double>(bp.sizeMs) * 0.001;
+    const double density = static_cast<double>(params_.density);
+    // Equal loudness at any density: normalise by the expected overlap. Share 0 keeps the legacy expression.
+    const double overlap = share > 0.0 ? density * (1.0 - share) * solarSec + density * share * beltSec
+                                       : density * static_cast<double>(params_.sizeMs) * 0.001;
+    const double norm = 1.0 / std::sqrt(std::max(1.0, overlap));
+
+    const int len = std::max(8, static_cast<int>((belt ? beltSec : solarSec) * sr_));
     double inc = std::exp2(semis / 12.0);
+    double log2 = semis / 12.0, radius = 0.0;
     int taps = 1;
     if (belt) {
-        const double capped = std::exp2(std::min(semis / 12.0 + static_cast<double>(params_.pitchCentreLog2), kMaxCentreLog2));
-        inc = std::min(capped, (static_cast<double>(mask_) - 16.0) / (2.0 * static_cast<double>(len)));
+        // The grain's own ring radius sets its pitch through the planet mapping; Snap picks the nearest scale step from
+        // the table plus a bounded detune. The pitch is capped at +2.5 octaves.
+        const double R = static_cast<double>(bp.radius), W = static_cast<double>(bp.width), snap = static_cast<double>(bp.snap);
+        radius = std::clamp(R + u * W, kRingMinRadius, kRingMaxRadius);
+        double hi, lo;
+        beltEdgesLog2(R, W, hi, lo);
+        const double span = hi - lo, freeLog2 = orbitToLog2Ratio(radius);
+        const int k = span > 0.0 ? std::clamp(static_cast<int>(std::lround((kBeltTableSize - 1) * (hi - freeLog2) / span)), 0, kBeltTableSize - 1) : 0;
+        const double detune = std::min(kDetuneLog2, 0.5 * span);
+        log2 = std::min((1.0 - snap) * freeLog2 + snap * (static_cast<double>(bp.snappedLog2[static_cast<std::size_t>(k)]) - u * detune), kMaxBeltLog2);
+        inc = std::min(std::exp2(log2), (static_cast<double>(mask_) - 16.0) / static_cast<double>(len)); // safety only
         taps = std::clamp(static_cast<int>(std::ceil(inc)), 1, kMaxTaps);
     }
     double delay = static_cast<double>(len) * std::max(inc, 1.0) + 4.0 + back * sr_;
-    const double maxDelay = static_cast<double>(mask_) - static_cast<double>(len) * inc - 8.0;
+    // A belt grain at inc >= 1 only closes in on the write head, so it needs history for its start delay; below 1 it also
+    // falls behind by len * (1 - inc). Other grains keep the conservative bound.
+    const double maxDelay = belt ? static_cast<double>(mask_) - 8.0 - static_cast<double>(len) * std::max(0.0, 1.0 - inc)
+                                 : static_cast<double>(mask_) - static_cast<double>(len) * inc - 8.0;
     delay = std::min(delay, maxDelay);
     slot->active = true;
+    slot->belt = belt;
     slot->age = 0;
     slot->len = len;
     slot->taps = taps;
@@ -103,13 +183,19 @@ void GrainCloud::spawn() noexcept
     minMargin_ = std::min(minMargin_, delay + static_cast<double>(len) * (1.0 - inc) - 1.0);
     slot->inc = inc;
     slot->pos = static_cast<double>(writeIdx_) - delay;
-    double l, r;
-    panGains(pan, l, r);
-    // Equal loudness at any density: normalise by the expected overlap.
-    const double overlap = static_cast<double>(params_.density) * static_cast<double>(params_.sizeMs) * 0.001;
-    const double norm = 1.0 / std::sqrt(std::max(1.0, overlap));
-    slot->gainL = l * norm;
-    slot->gainR = r * norm;
+    slot->norm = norm;
+    if (belt) {
+        slot->radius = radius;
+        slot->angle = angleDraw;
+        slot->turnsPerSec = meanMotionTurnsPerSec(radius);
+        panBeltGrain(*slot);
+    } else {
+        double l, r;
+        panGains(pan, l, r);
+        slot->gainL = l * norm;
+        slot->gainR = r * norm;
+    }
+    lastSpawn_ = GrainSpawn{attempt, belt, u, radius, log2, inc, angleDraw, overlap, len};
 }
 
 double GrainCloud::readLinear(double pos) const noexcept
