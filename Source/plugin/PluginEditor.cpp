@@ -306,7 +306,8 @@ CartographerEditor::CartographerEditor(CartographerAudioProcessor& p)
                           {kSolarActivityId, "Solar"}, {kGravityId, "Gravity"},       {kTimeScaleId, "Time"},
                           {kSnapId, "Snap"},           {kReverbMixId, "Reverb"},      {kReverbSizeId, "Size"},
                           {kMasterVolumeId, "Master"}, {kAlignToleranceId, "Align Tol"}, {kSeedId, "Seed"},
-                          {kCometRateId, "Comet Rate"}, {kCometLevelId, "Comet Lvl"}};
+                          {kCometRateId, "Comet Rate"}, {kCometLevelId, "Comet Lvl"},
+                          {kBeltLevelId, "Belt Lvl"},  {kBeltRadiusId, "Belt Rad"}};
     for (const auto& s : specs) {
         knobs_.push_back(std::make_unique<Knob>(state, s.id, s.caption));
         addAndMakeVisible(*knobs_.back());
@@ -383,7 +384,7 @@ void CartographerEditor::resized()
 
     const int inspectorH = std::max(150, right.getHeight() - 4 * 84);
     auto grid = right.removeFromTop(right.getHeight() - inspectorH - 6);
-    const int cols = 5, rows = 4; // 17 knobs, the level meter takes the last cell (20)
+    const int cols = 5, rows = 4; // 19 knobs, the level meter takes the last cell (20)
     const int cw = grid.getWidth() / cols, ch = grid.getHeight() / rows;
     for (std::size_t i = 0; i < knobs_.size(); ++i) {
         const int cx = static_cast<int>(i) % cols, cy = static_cast<int>(i) / cols;

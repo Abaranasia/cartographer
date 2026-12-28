@@ -39,6 +39,8 @@ TEST_CASE("State round-trips every parameter", "[plugin][state]")
     setPlain(a, "seed", 4321.0f);
     setPlain(a, "comet_rate", 0.5f);
     setPlain(a, "comet_level", 0.2f);
+    setPlain(a, "belt_level", 0.5f);
+    setPlain(a, "belt_radius", 0.2f);
     for (int i = 0; i < cp::kNumPlanets; ++i) {
         setPlain(a, planetId(i, "enable"), i % 2 == 0 ? 0.0f : 1.0f);
         setPlain(a, planetId(i, "radius"), 0.12f + 0.07f * static_cast<float>(i));
@@ -60,6 +62,37 @@ TEST_CASE("State round-trips every parameter", "[plugin][state]")
     }
     CHECK(raw(b, "comet_rate") == Catch::Approx(0.5f));
     CHECK(raw(b, "comet_level") == Catch::Approx(0.2f));
+    CHECK(raw(b, "belt_level") == Catch::Approx(0.5f));
+    CHECK(raw(b, "belt_radius") == Catch::Approx(0.2f));
+}
+
+TEST_CASE("A 56-parameter state saved before the belt existed loads with the belt off and renders as before", "[plugin][state][belt]")
+{
+    CartographerAudioProcessor a, b, reference;
+    setPlain(a, "root", 40.0f);
+    setPlain(a, "belt_level", 0.9f);  // to be dropped below, like a project written by an older build
+    setPlain(a, "belt_radius", 0.12f);
+    auto state = a.getValueTreeState().copyState();
+    for (int i = state.getNumChildren() - 1; i >= 0; --i)
+        if (state.getChild(i).getProperty("id").toString().startsWith("belt_")) state.removeChild(i, nullptr);
+    juce::MemoryBlock mb;
+    if (const auto xml = state.createXml()) juce::AudioProcessor::copyXmlToBinary(*xml, mb);
+    setPlain(b, "belt_level", 0.7f); // a stale non-default value must not survive a legacy load
+    setPlain(b, "belt_radius", 0.5f);
+    b.setStateInformation(mb.getData(), static_cast<int>(mb.getSize()));
+    CHECK(raw(b, "root") == 40.0f);
+    CHECK(raw(b, "belt_level") == 0.0f);
+    CHECK(raw(b, "belt_radius") == Catch::Approx(0.3f));
+    CHECK(b.readEngineParams().beltLevel == 0.0f);
+
+    // It renders exactly like the same project without any belt parameters set.
+    setPlain(reference, "root", 40.0f);
+    prepare(b, 48000.0, 512);
+    prepare(reference, 48000.0, 512);
+    const auto rb = render(b, 48000, 512), rr = render(reference, 48000, 512);
+    CHECK(rb.left == rr.left);
+    CHECK(rb.right == rr.right);
+    CHECK(peak(rb.left) > 0.001f);
 }
 
 TEST_CASE("A state saved before comets existed loads with comets off", "[plugin][state][comet]")

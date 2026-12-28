@@ -33,6 +33,7 @@ add_executable(cartographer_tests
   test_noise_texture.cpp
   test_master_stage.cpp
   test_comet.cpp
+  test_belt.cpp
   test_engine.cpp
   test_engine_golden.cpp
   test_performance.cpp)

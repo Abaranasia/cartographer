@@ -81,7 +81,7 @@ TEST_CASE("The right panel width is clamp(w * 0.36, 330, 400)", "[plugin][editor
     CHECK(cp::rightPanelWidth(1700) == 400);
 }
 
-TEST_CASE("All 17 knobs fit inside the editor without overlapping", "[plugin][editor][comet]")
+TEST_CASE("All 19 knobs fit inside the editor without overlapping the level meter or each other", "[plugin][editor][comet][belt]")
 {
     CartographerAudioProcessor p;
     auto* editor = dynamic_cast<cp::CartographerEditor*>(p.createEditor());
@@ -92,7 +92,7 @@ TEST_CASE("All 17 knobs fit inside the editor without overlapping", "[plugin][ed
         editor->setSize(size.x, size.y);
         INFO("editor " << size.x << "x" << size.y);
         const auto boxes = editor->knobBounds();
-        REQUIRE(boxes.size() == 17); // 15 existing knobs plus Comet Rate and Comet Level
+        REQUIRE(boxes.size() == 19); // 15 existing knobs plus Comet Rate / Level and Belt Lvl / Rad
         const auto bounds = editor->getLocalBounds();
         for (std::size_t i = 0; i < boxes.size(); ++i) {
             INFO("knob " << i);
@@ -165,4 +165,29 @@ TEST_CASE("An active comet is drawn from telemetry on the star chart", "[plugin]
 
     // The comet colour is part of the palette.
     CHECK(cp::palette::comet.getAlpha() == 0xff);
+}
+
+TEST_CASE("The star chart draws nothing for the belt", "[plugin][editor][belt]")
+{
+    auto snapshotOf = [](float beltLevel, float beltRadius) {
+        CartographerAudioProcessor p;
+        setPlain(p, "belt_level", beltLevel);
+        setPlain(p, "belt_radius", beltRadius);
+        prepare(p, 48000.0, 512);
+        render(p, 48000, 512); // identical engine state apart from the belt: same planets and Solar, no comet
+        auto* editor = dynamic_cast<cp::CartographerEditor*>(p.createEditor());
+        REQUIRE(editor != nullptr);
+        std::unique_ptr<juce::AudioProcessorEditor> owner(editor);
+        editor->setSize(900, 640);
+        return editor->createComponentSnapshot(editor->starChart().getBounds());
+    };
+    const auto off = snapshotOf(0.0f, 0.3f);
+    const auto on = snapshotOf(1.0f, 0.1f);
+    REQUIRE(off.isValid());
+    REQUIRE(on.isValid());
+    REQUIRE(on.getBounds() == off.getBounds());
+    int differing = 0;
+    for (int y = 0; y < off.getHeight(); ++y)
+        for (int x = 0; x < off.getWidth(); ++x) differing += off.getPixelAt(x, y) != on.getPixelAt(x, y) ? 1 : 0;
+    CHECK(differing == 0);
 }

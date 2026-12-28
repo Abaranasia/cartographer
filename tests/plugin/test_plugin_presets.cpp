@@ -550,3 +550,23 @@ TEST_CASE("Preset bar constructs and the combo reflects preset names", "[plugin]
     auto snap = editor->createComponentSnapshot(editor->getLocalBounds());
     CHECK(snap.isValid());
 }
+
+TEST_CASE("Factory presets keep the belt off at the default radius", "[plugin][presets][belt]")
+{
+    for (int i = 0; i < PresetManager::numFactoryPresets(); ++i) {
+        INFO(PresetManager::factoryPresetName(i));
+        bool sawLevel = false, sawRadius = false;
+        for (const auto& [id, plain] : PresetManager::factoryPresetValues(i)) {
+            if (id == "belt_level") {
+                sawLevel = true;
+                CHECK(plain == 0.0f);
+            }
+            if (id == "belt_radius") {
+                sawRadius = true;
+                CHECK(plain == Catch::Approx(0.3f));
+            }
+        }
+        CHECK(sawLevel);
+        CHECK(sawRadius);
+    }
+}

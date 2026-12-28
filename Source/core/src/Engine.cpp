@@ -493,6 +493,11 @@ void Engine::controlChunk(const EngineParams& p) noexcept
         gp.pitchScatterSemitones += static_cast<float>(kCometGrainScatter * b);
         gp.level = static_cast<float>(addOffset(static_cast<double>(gp.level), kCometGrainLevel * b, 1.0));
     }
+    const double beltLevel = sanitize(p.beltLevel, 0.0, 1.0, 0.0);
+    if (beltLevel > 0.0) { // the belt retunes a share of the grains and adds density and level; skipped entirely at 0
+        const double radius = sanitize(p.beltRadius, kMinOrbitRadius, kMaxOrbitRadius, 0.3);
+        applyBelt(asteroidBelt(beltLevel, xf_.map(orbitToLog2Ratio(radius), snap)), gp);
+    }
     grains_.setParams(gp);
     MasterParams mp;
     mp.reverbMix = p.reverbMix;

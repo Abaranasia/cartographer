@@ -6,6 +6,7 @@
 //   -> alignment detector (mode change + bell chord) ; moons (bell notes) ; solar activity -> noise + grains
 //   -> bus mix -> master stage (reverb, gain, limiter)
 #include <cartographer/AlignmentDetector.h>
+#include <cartographer/AsteroidBelt.h>
 #include <cartographer/BellBank.h>
 #include <cartographer/CometSystem.h>
 #include <cartographer/Dsp.h>
@@ -89,6 +90,8 @@ struct EngineParams {
     bool forceAlignment = false; // rising edge forces one alignment event
     float cometRate = 0.0f;      // 0 = no comets (the engine is then bit-identical to one without the feature), 1 = frequent
     float cometLevel = 0.6f;     // sweep depth, bell velocity and grain boost of a comet; 0 = silent and neutral
+    float beltLevel = 0.0f;      // 0 = no belt (the engine is then bit-identical to one without the feature), 1 = dense and bright
+    float beltRadius = 0.3f;     // belt ring radius, map units: the belt grain pitch follows the planet mapping (0.3 = no transposition)
     std::array<PlanetParams, kMaxPlanets> planets{};
 };
 

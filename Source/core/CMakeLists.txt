@@ -6,6 +6,7 @@ add_library(cartographer_core STATIC
   src/AlignmentDetector.cpp
   src/SolarActivity.cpp
   src/CometSystem.cpp
+  src/AsteroidBelt.cpp
   src/DroneVoice.cpp
   src/BellBank.cpp
   src/GrainCloud.cpp
