@@ -60,7 +60,7 @@ Artifacts: `build-plugin/Source/plugin/CartographerPlugin_artefacts/Release/VST3
 `C:\Program Files\Common Files\VST3` yourself. Debug builds work but the engine tests render many seconds of audio, so
 prefer Release for test runs.
 
-## Parameters (56, IDs are stable and lowercase)
+## Parameters (58, IDs are stable and lowercase)
 
 Globals: `root` (MIDI note 24-72, default A2), `scale_mode` (7 modes), `drone_always_on`, `drone_level`, `bells_level`,
 `moons_mix`, `grain_level`, `noise_level`, `solar_activity`, `gravity`, `time_scale` (0.05-8x), `snap`, `reverb_mix`,
@@ -71,6 +71,9 @@ Per planet `pN_*` for N = 1..6: `enable`, `radius` (0.1-0.55, semi-major axis), 
 
 Appended after the planets (parameter version hint 2): `comet_rate` (0-1, default 0 = off) and `comet_level` (0-1,
 default 0.6). Older states and presets that lack them load with comets off.
+
+Appended after the comets (parameter version hint 3): `belt_level` (0-1, default 0 = off) and `belt_radius` (0.1-0.55,
+default 0.3). Older states and presets that lack them load with the belt off.
 
 State is the APVTS tree plus a `schemaVersion` property; planet positions are the radius/phase parameters, so they persist
 and automate. The current preset name is stored as an extra `presetName` property (old states without it load fine; the
@@ -86,7 +89,7 @@ reverb tails) is not persisted: it re-seeds from the Seed parameter on load.
 Resizable (default 900x640). Star chart with rings, angle ticks, glowing star with solar-flare pulse, elliptical orbit paths,
 planets (hover highlight), moons, gravity lines (alpha follows the pull), alignment flash, current mode and last alignment
 event. Drag a planet to move it, mouse wheel over a planet for eccentricity, double-click to enable/disable. Right panel:
-mode selector, Drone Always On, Force Alignment, 17 knobs in a 5x4 grid (the last cell is the level meter) and a per-planet
+mode selector, Drone Always On, Force Alignment, 19 knobs in a 5x4 grid (the last cell is the level meter) and a per-planet
 inspector. The panel is `clamp(width * 0.36, 330, 400)` pixels wide.
 
 ### Comets
@@ -101,6 +104,18 @@ periapsis a bright bell sounds, followed by up to three softer, lower tail bells
 alignment or a moon. The orbits come from the Seed, so a given Seed and parameter set always renders the same comets,
 whatever the host block size. In the editor the comet is a bright head with a tail pointing away from the star (longer
 the closer it is) and a flash ring at periapsis, drawn only from the engine telemetry.
+
+### Asteroid belt
+
+A parametric belt on the shared grain stream, with no sound source or bodies of its own. **Belt Level** (0 = off, the
+default, which keeps the output bit-identical to a build without the belt) adds up to 40 grains per second and 0.25 of
+grain level on top of the Solar and comet terms; because the grains listen to the gated drone mix, the belt is audible
+even with Grains at 0, and it is silent when the drone gate is closed. **Belt Radius** (0.1-0.55, default 0.3) sets the
+pitch of the belt's grains through the same period-law mapping, scale and Snap as a planet radius: 0.3 means no
+transposition, a smaller radius plays higher (up to 2.5 octaves, scatter included) and a larger one lower. Only the
+belt's share of the spawned grains (its added density over the total) is transposed, so the Solar and comet grains keep
+their pitch and the sound grows in smoothly as the level leaves 0. Belt grains read faster than 1x average several taps
+to tame aliasing. Solar Activity keeps grain size, scatter and noise. The belt is not drawn in the editor.
 
 ### Presets
 

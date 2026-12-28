@@ -77,6 +77,8 @@ private:
     std::atomic<float>* forceAlignment_ = nullptr;
     std::atomic<float>* cometRate_ = nullptr;
     std::atomic<float>* cometLevel_ = nullptr;
+    std::atomic<float>* beltLevel_ = nullptr;
+    std::atomic<float>* beltRadius_ = nullptr;
 
     cartographer::Engine engine_;
 

@@ -106,6 +106,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     // Appended after the planet loop so existing indices and IDs never move.
     addFloat(layout, kCometRateId, "Comet Rate", 0.0f, 1.0f, 0.0f, 0.0f, {}, kParameterVersionComets);
     addFloat(layout, kCometLevelId, "Comet Level", 0.0f, 1.0f, 0.6f, 0.0f, {}, kParameterVersionComets);
+    addFloat(layout, kBeltLevelId, "Belt Level", 0.0f, 1.0f, 0.0f, 0.0f, {}, kParameterVersionBelt);
+    addFloat(layout, kBeltRadiusId, "Belt Radius", static_cast<float>(cartographer::kMinOrbitRadius),
+             static_cast<float>(cartographer::kMaxOrbitRadius), 0.3f, 0.0f, {}, kParameterVersionBelt);
     return layout;
 }
 

@@ -75,6 +75,8 @@ CartographerAudioProcessor::CartographerAudioProcessor()
     forceAlignment_ = raw(cp::kForceAlignmentId);
     cometRate_ = raw(cp::kCometRateId);
     cometLevel_ = raw(cp::kCometLevelId);
+    beltLevel_ = raw(cp::kBeltLevelId);
+    beltRadius_ = raw(cp::kBeltRadiusId);
     for (int i = 0; i < cp::kNumPlanets; ++i) {
         auto& p = planets_[static_cast<std::size_t>(i)];
         p.enable = raw(cp::planetParamId(i, cp::kPlanetEnableSuffix).c_str());
@@ -121,6 +123,8 @@ cartographer::EngineParams CartographerAudioProcessor::readEngineParams() const 
     p.forceAlignment = v(forceAlignment_) >= 0.5f;
     p.cometRate = v(cometRate_);
     p.cometLevel = v(cometLevel_);
+    p.beltLevel = v(beltLevel_);
+    p.beltRadius = v(beltRadius_);
     for (std::size_t i = 0; i < planets_.size(); ++i) {
         const auto& q = planets_[i];
         auto& d = p.planets[i];

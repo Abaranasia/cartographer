@@ -35,6 +35,9 @@ inline std::vector<std::string> expectedPlanetIds(int numPlanets)
 // Appended after the planet parameters (version hint 2).
 inline std::vector<std::string> expectedCometIds() { return {"comet_rate", "comet_level"}; }
 
+// Appended after the comet parameters (version hint 3).
+inline std::vector<std::string> expectedBeltIds() { return {"belt_level", "belt_radius"}; }
+
 inline std::vector<std::string> allExpectedIds(int numPlanets)
 {
     auto ids = expectedGlobalIds();
@@ -42,6 +45,8 @@ inline std::vector<std::string> allExpectedIds(int numPlanets)
     ids.insert(ids.end(), p.begin(), p.end());
     const auto c = expectedCometIds();
     ids.insert(ids.end(), c.begin(), c.end());
+    const auto b = expectedBeltIds();
+    ids.insert(ids.end(), b.begin(), b.end());
     return ids;
 }
 

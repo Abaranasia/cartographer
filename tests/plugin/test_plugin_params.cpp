@@ -17,9 +17,11 @@ TEST_CASE("Parameter IDs are the frozen contract, in order", "[plugin][params]")
     const auto expected = allExpectedIds(cp::kNumPlanets);
     const auto& params = p.getParameters();
     REQUIRE(params.size() == static_cast<int>(expected.size()));
-    CHECK(expected.size() == 56);
+    CHECK(expected.size() == 58);
     CHECK(expected[54] == "comet_rate"); // appended after p6_moons
     CHECK(expected[55] == "comet_level");
+    CHECK(expected[56] == "belt_level"); // appended after comet_level
+    CHECK(expected[57] == "belt_radius");
     for (int i = 0; i < params.size(); ++i) {
         auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*>(params[i]);
         REQUIRE(withId != nullptr);
@@ -39,9 +41,11 @@ TEST_CASE("IDs are lowercase, unique and versioned", "[plugin][params]")
         INFO(id);
         CHECK(id == juce::String(id).toLowerCase().toStdString());
         CHECK(seen.insert(id).second);
-        // The original 54 keep version hint 1; the comet parameters were added with hint 2 (frozen literals on purpose).
+        // The original 54 keep version hint 1; the comet parameters were added with hint 2 and the belt ones with hint 3
+        // (frozen literals on purpose).
         const bool isComet = id == "comet_rate" || id == "comet_level";
-        CHECK(withId->getVersionHint() == (isComet ? 2 : 1));
+        const bool isBelt = id == "belt_level" || id == "belt_radius";
+        CHECK(withId->getVersionHint() == (isBelt ? 3 : (isComet ? 2 : 1)));
         CHECK(withId->getName(64).isNotEmpty());
     }
 }
@@ -59,6 +63,8 @@ TEST_CASE("Defaults and ranges", "[plugin][params]")
 
     CHECK(raw(p, "comet_rate") == 0.0f); // comets are off by default
     CHECK(raw(p, "comet_level") == Catch::Approx(0.6f));
+    CHECK(raw(p, "belt_level") == 0.0f); // the belt is off by default
+    CHECK(raw(p, "belt_radius") == Catch::Approx(0.3f));
 
     auto range = [&](const char* id) { return param(p, id).getNormalisableRange(); };
     CHECK(range("time_scale").start == Catch::Approx(0.05f));
@@ -75,6 +81,10 @@ TEST_CASE("Defaults and ranges", "[plugin][params]")
     CHECK(range("comet_rate").end == 1.0f);
     CHECK(range("comet_level").start == 0.0f);
     CHECK(range("comet_level").end == 1.0f);
+    CHECK(range("belt_level").start == 0.0f);
+    CHECK(range("belt_level").end == 1.0f);
+    CHECK(range("belt_radius").start == Catch::Approx(0.1f));
+    CHECK(range("belt_radius").end == Catch::Approx(0.55f));
 
     for (int i = 0; i < cp::kNumPlanets; ++i) {
         const auto& d = cp::planetDefaults(i);
@@ -138,4 +148,17 @@ TEST_CASE("The comet parameters reach the engine snapshot", "[plugin][params][co
     const auto e = p.readEngineParams();
     CHECK(e.cometRate == Catch::Approx(0.5f));
     CHECK(e.cometLevel == Catch::Approx(0.2f));
+}
+
+TEST_CASE("The belt parameters reach the engine snapshot", "[plugin][params][belt]")
+{
+    CartographerAudioProcessor p;
+    const auto defaults = p.readEngineParams();
+    CHECK(defaults.beltLevel == 0.0f);
+    CHECK(defaults.beltRadius == Catch::Approx(0.3f));
+    setPlain(p, "belt_level", 0.75f);
+    setPlain(p, "belt_radius", 0.15f);
+    const auto e = p.readEngineParams();
+    CHECK(e.beltLevel == Catch::Approx(0.75f));
+    CHECK(e.beltRadius == Catch::Approx(0.15f));
 }

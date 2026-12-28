@@ -46,6 +46,8 @@ struct PresetDef {
     int seed = 1;
     float cometRate = 0.0f;  // factory presets keep comets off
     float cometLevel = 0.6f;
+    float beltLevel = 0.0f;  // factory presets keep the belt off
+    float beltRadius = 0.3f;
     std::array<PlanetDef, kNumPlanets> planets{};
 
     explicit PresetDef(const char* n) : name(n)
@@ -161,6 +163,8 @@ ParamValues toValues(const PresetDef& d)
     }
     add(kCometRateId, d.cometRate);
     add(kCometLevelId, d.cometLevel);
+    add(kBeltLevelId, d.beltLevel);
+    add(kBeltRadiusId, d.beltRadius);
     return v;
 }
 
