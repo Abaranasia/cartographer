@@ -94,13 +94,17 @@ For `inc >= 1` the read head only closes in on the write head, so the oldest sam
 - **Asteroid:** drawn only from live words. Radius `1.5 + 1.5*L` px, alpha `sin^2(pi*age) * (0.35 + 0.65*L) * (0.3 + 0.7*droneGate)`.
 - **`beltAt(point)`:** distance to `R` within `clamp(w*scale, 6, 14)` px, tested only after `planetAt` returns -1. The 14 px limit stops a wide belt from capturing the whole chart.
 - **Drag:** follows `dragPlanetTo`. `mouseDown` opens one gesture and stores `R - cursorRadius`, so grabbing an edge does not jump. `dragBeltTo` clamps and calls `setParam`. The 30 Hz re-pinning stays planet-only.
-- **Wheel:** `belt_width` moves by `deltaY * 0.2` in normalised units, inside a gesture.
+- **Wheel:** `belt_width` moves by `deltaY * 0.2` of its range (plain units, not the skewed knob position, which would stall near 0), inside a gesture. The same wheel over the ring also shows the Belt tab.
+- **Testable seams (PR 3):** `StarChart::beltAsteroids()` returns the asteroids to draw (position, radius, alpha) from telemetry and parameters, `beltBandThickness()` and `beltHitReach()` are pure, and `beltAt()` is the hit test; `paint()` only draws what they return.
 
 ## 7. Editor Tabs
 
 - Three radio `TextButton`s and `enum class ObjectTab { planet, belt, comets }`. Belt and Comets share a small `KnobPanel`. Hidden panels keep their attachments.
 - `knobBounds()` returns the 15 global knobs plus the visible tab's knobs, in editor coordinates: Planet 19, Belt 20 (17 in PR 2), Comets 17.
 - **Tab follows chart.** `setSelectedPlanet` returns early when the index is unchanged, so clicking the already selected planet would not leave the Belt tab. A new `onObjectPicked` callback fires on every press or wheel over a planet or the ring.
+- **Ring callback (PR 3):** the ring has no planet index, so `StarChart` gets a second callback, `onBeltPicked()`, fired on every press or wheel over the ring (after the planet test fails). The editor shows the Belt tab. A `-1` convention on `onObjectPicked(int)` was rejected: it would overload a planet index with "no planet".
+- **`onSelectionChanged` also shows the Planet tab** (found in the PR 2 verify). It stays, because the spec requires that selecting a planet through the chart (`setSelectedPlanet`) brings the Planet tab forward. Today only mouse handlers call `setSelectedPlanet`, and state restore and preset loading never do (the selection is not saved), so nothing can steal the tab. A test locks this: restoring a state or loading a preset leaves the active tab and the selection alone. Any future programmatic selection (for example a host-driven selection) MUST use a path that does not fire the tab switch.
+- `panelBounds()` returns the bounds of the active tab's own panel (it used to return the inspector's, which only matched because all panels share one rectangle).
 - Changing tabs by hand does not touch the chart. The active tab is not saved.
 
 | Window | Global grid | Tab strip | Panel |

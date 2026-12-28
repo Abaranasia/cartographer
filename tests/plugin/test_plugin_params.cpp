@@ -17,11 +17,14 @@ TEST_CASE("Parameter IDs are the frozen contract, in order", "[plugin][params]")
     const auto expected = allExpectedIds(cp::kNumPlanets);
     const auto& params = p.getParameters();
     REQUIRE(params.size() == static_cast<int>(expected.size()));
-    CHECK(expected.size() == 58);
+    CHECK(expected.size() == 61);
     CHECK(expected[54] == "comet_rate"); // appended after p6_moons
     CHECK(expected[55] == "comet_level");
     CHECK(expected[56] == "belt_level"); // appended after comet_level
     CHECK(expected[57] == "belt_radius");
+    CHECK(expected[58] == "belt_count"); // the belt-ring trio comes last
+    CHECK(expected[59] == "belt_size");
+    CHECK(expected[60] == "belt_width");
     for (int i = 0; i < params.size(); ++i) {
         auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*>(params[i]);
         REQUIRE(withId != nullptr);
@@ -41,11 +44,12 @@ TEST_CASE("IDs are lowercase, unique and versioned", "[plugin][params]")
         INFO(id);
         CHECK(id == juce::String(id).toLowerCase().toStdString());
         CHECK(seen.insert(id).second);
-        // The original 54 keep version hint 1; the comet parameters were added with hint 2 and the belt ones with hint 3
-        // (frozen literals on purpose).
+        // The original 54 keep version hint 1; the comet parameters were added with hint 2, belt level/radius with hint 3
+        // and the belt-ring trio with hint 4 (frozen literals on purpose).
         const bool isComet = id == "comet_rate" || id == "comet_level";
         const bool isBelt = id == "belt_level" || id == "belt_radius";
-        CHECK(withId->getVersionHint() == (isBelt ? 3 : (isComet ? 2 : 1)));
+        const bool isBeltRing = id == "belt_count" || id == "belt_size" || id == "belt_width";
+        CHECK(withId->getVersionHint() == (isBeltRing ? 4 : (isBelt ? 3 : (isComet ? 2 : 1))));
         CHECK(withId->getName(64).isNotEmpty());
     }
 }
@@ -65,6 +69,9 @@ TEST_CASE("Defaults and ranges", "[plugin][params]")
     CHECK(raw(p, "comet_level") == Catch::Approx(0.6f));
     CHECK(raw(p, "belt_level") == 0.0f); // the belt is off by default
     CHECK(raw(p, "belt_radius") == Catch::Approx(0.3f));
+    CHECK(raw(p, "belt_count") == Catch::Approx(8.0f)); // JUCE reports the int default as 7.9999995
+    CHECK(raw(p, "belt_size") == Catch::Approx(200.0f));
+    CHECK(raw(p, "belt_width") == Catch::Approx(0.006f));
 
     auto range = [&](const char* id) { return param(p, id).getNormalisableRange(); };
     CHECK(range("time_scale").start == Catch::Approx(0.05f));
@@ -85,6 +92,12 @@ TEST_CASE("Defaults and ranges", "[plugin][params]")
     CHECK(range("belt_level").end == 1.0f);
     CHECK(range("belt_radius").start == Catch::Approx(0.1f));
     CHECK(range("belt_radius").end == Catch::Approx(0.55f));
+    CHECK(range("belt_count").start == 1.0f);
+    CHECK(range("belt_count").end == 24.0f);
+    CHECK(range("belt_size").start == Catch::Approx(40.0f));
+    CHECK(range("belt_size").end == Catch::Approx(600.0f));
+    CHECK(range("belt_width").start == 0.0f);
+    CHECK(range("belt_width").end == Catch::Approx(0.2f));
 
     for (int i = 0; i < cp::kNumPlanets; ++i) {
         const auto& d = cp::planetDefaults(i);
@@ -161,4 +174,43 @@ TEST_CASE("The belt parameters reach the engine snapshot", "[plugin][params][bel
     const auto e = p.readEngineParams();
     CHECK(e.beltLevel == Catch::Approx(0.75f));
     CHECK(e.beltRadius == Catch::Approx(0.15f));
+}
+
+TEST_CASE("The belt-ring parameters reach the engine, clamp to their ranges and skew their knobs", "[plugin][params][belt]")
+{
+    CartographerAudioProcessor p;
+    const auto defaults = p.readEngineParams();
+    CHECK(defaults.beltCount == 8.0f);
+    CHECK(defaults.beltSizeMs == Catch::Approx(200.0f));
+    CHECK(defaults.beltWidth == Catch::Approx(0.006f));
+
+    setPlain(p, "belt_count", 16.0f);
+    setPlain(p, "belt_size", 90.0f);
+    setPlain(p, "belt_width", 0.12f);
+    const auto e = p.readEngineParams();
+    CHECK(e.beltCount == 16.0f);
+    CHECK(e.beltSizeMs == Catch::Approx(90.0f));
+    CHECK(e.beltWidth == Catch::Approx(0.12f));
+
+    // Out-of-range plain values clamp to the range, below and above.
+    setPlain(p, "belt_count", 0.0f);
+    setPlain(p, "belt_size", 5.0f);
+    setPlain(p, "belt_width", -1.0f);
+    auto lo = p.readEngineParams();
+    CHECK(lo.beltCount == 1.0f);
+    CHECK(lo.beltSizeMs == Catch::Approx(40.0f));
+    CHECK(lo.beltWidth == 0.0f);
+    setPlain(p, "belt_count", 99.0f);
+    setPlain(p, "belt_size", 9000.0f);
+    setPlain(p, "belt_width", 5.0f);
+    auto hi = p.readEngineParams();
+    CHECK(hi.beltCount == 24.0f);
+    CHECK(hi.beltSizeMs == Catch::Approx(600.0f));
+    CHECK(hi.beltWidth == Catch::Approx(0.2f));
+
+    // The skew puts the default near the middle of the knob travel (without it, Width 0.006 would sit at 3%).
+    CHECK(param(p, "belt_size").convertTo0to1(200.0f) == Catch::Approx(0.5f).margin(0.01));
+    CHECK(param(p, "belt_width").convertTo0to1(0.03f) == Catch::Approx(0.5f).margin(0.01));
+    CHECK(param(p, "belt_width").convertTo0to1(0.006f) > 0.2f);
+    CHECK(param(p, "belt_width").convertTo0to1(0.006f) < 0.35f);
 }

@@ -87,3 +87,46 @@ Mutation check: removing the `onObjectPicked` call in `mouseDown` fails "press o
 
 ## Flag for PR3
 - Belt panel at 760x560 is 314 x 168 px; inner width 298 px, knob row 128 px tall. `KnobPanel` already lays out `max(4, n)` slots per row, so 5 belt knobs get 59 px each in the same single row; just append Rocks, Size, Width to the `beltPanel_` spec list in `PluginEditor.cpp` (Level, Radius, Rocks, Size, Width). Update the Belt expected count 17 -> 20 in `kTabCases` and the 23-knob check to 26.
+
+---
+
+# PR3 Plugin and ring (branch feat/belt-ring-plugin)
+
+Mode: Strict TDD. Store: hybrid. Status: phases 7 and 8 and task 9.1 done (8/9 PR3 tasks); 9.2 open because the diff is over the 800 budget (see Budget). Phase 10 (by-ear, by-eye) untouched.
+
+## Completed
+- 7.1 to 7.3: `belt_count` (int 1..24, default 8), `belt_size` (40..600 ms, skew centre 200), `belt_width` (0..0.2, interval 0.001, skew centre 0.03), hint `kParameterVersionBeltRing = 4`, 61 parameters. `readEngineParams` plumbs them (`belt_count` rounded, see below). Presets gain three `PresetDef` fields at defaults.
+- 7.4: Belt tab holds Level, Radius, Rocks, Size, Width (20 visible knobs, 26 in all).
+- 8.1 to 8.3: guide band (always drawn, at least 2 px, alpha 0.10 fill and 0.25 centre line, `palette::belt`), asteroids from live telemetry words at their own radius (alpha `sin^2(pi*age) * (0.35+0.65L) * (0.3+0.7*droneGate)`), ring drag (one gesture, no jump on an edge grab, clamp 0.1..0.55, works at level 0), wheel over the ring edits `belt_width`, planets win ties, `onBeltPicked` shows the Belt tab. Draw order: grid, guide band, orbits, gravity lines, star, asteroids, planets and moons, comet.
+- 9.1: README (61 parameters, tabs, ring, gestures, belt section rewritten) and ROADMAP row `belt-ring`.
+- PR2 verify warnings folded in: design section 7 records that `onSelectionChanged` also shows the Planet tab and why that is safe (state restore and preset loading never select; locked by a test); `panelBounds()` now returns the active tab's own panel.
+
+## TDD Cycle Evidence
+| Task | Test file | Layer | Safety net | RED | GREEN | TRIANGULATE | REFACTOR |
+|------|-----------|-------|------------|-----|-------|-------------|----------|
+| 7.1 to 7.3 | test_plugin_params.cpp, test_plugin_state.cpp, test_plugin_presets.cpp, PluginTestUtils.h | Integration (real processor) | 269/269 | runtime: 14 cases failing of 47 in `[params],[state],[presets]` | 47 cases / 6655 assertions pass | defaults, ranges both sides, hints, skew, round trip, 58-parameter blob, Init, all 8 presets | none needed |
+| 7.4 | test_plugin_editor.cpp | Integration (real editor) | 269/269 | runtime: 3 of 6 `[tabs]` cases failing (17 vs 20 knobs, 23 vs 26) | 6 cases / 2553 assertions pass | 3 sizes x 3 tabs | none needed |
+| 8.1 to 8.3 | test_plugin_editor.cpp | Integration (real MouseEvents, pixel reads, injected telemetry) | 269/269 | runtime against API stubs: 10 of 22 `[belt],[tabs],[editor]` cases failing, 40 assertions | 29 cases / 2956 assertions pass | gate 1/0/0.5/out of range; levels 0 and 1; planet and comet draw order; 2 widths; edge grab; clamp both ends; planet tie for press and wheel; real render with gate open and closed | constants named; `nudgeParam` shared by the eccentricity and width wheels |
+| Fold-ins | test_plugin_editor.cpp | Integration | n/a | characterization (passes at once): state restore and preset load leave the tab and selection alone | pass | state and preset | n/a |
+
+Mutation check: drawing the guide band after the comet fails "The ring is drawn below the planets and below the comet" on both the planet and the comet pixel checks; restored afterwards.
+
+## Work Unit Evidence
+| Evidence | Value |
+|---|---|
+| Focused test | `CartographerPluginTests.exe "[belt],[tabs],[editor]"` -> All tests passed (2956 assertions in 29 test cases) |
+| Full | `ctest --test-dir build-plugin -C Release` -> 100% passed out of 297 (was 269); `ctest --test-dir build -C Release` -> 100% passed out of 212 (`core_links_no_juce` included); the plugin and tests build with 0 warnings (correction after verify: the plugin target has no /WX and is EXCLUDE_FROM_ALL, so this was not enforced; see verify-report-pr3.md W2); `git diff Source/core` empty |
+| Runtime harness | Editor tests with real component layout, real MouseEvents, pixel reads of `createComponentSnapshot`, a 3 s offline render for the live-words test |
+| Rollback | Revert `Source/plugin/*`, the five plugin test files, README and ROADMAP; the three parameters stay unreleased until merged (IDs are frozen once released) |
+
+## Deviations / notes
+- JUCE reports the default of an `AudioParameterInt` as 7.9999995 (the default goes through the normalised value without snapping; a loaded preset gives exactly 8). `readEngineParams` rounds `belt_count`, so the engine always sees an integer and the default density is exactly 40. The "Init preset equals defaults" test compares element-wise with a 1e-4 margin instead of exact float equality.
+- Ring callback: a second callback `std::function<void()> onBeltPicked` (not a `-1` convention on `onObjectPicked`). It fires on every press or wheel over the ring, after `planetAt` fails.
+- Wheel step: `delta * 0.2 * 0.2` plain units (0.2 of the width range per unit of `deltaY`, unskewed). The skewed knob position was rejected because the step stalls near 0. Feel to be judged in phase 10.6.
+- Added test seams on `StarChart`: `beltAsteroids()`, `beltBandThickness()`, `beltHitReach()`, `beltAt()`, `dragBeltTo()`, `pixelsPerMapUnit()`. Tests inject belt words and `droneGate` into the telemetry with a const_cast (test code only).
+- `ParameterLayout.h` gains `kBeltMaxWidth` (0.2), shared by the layout and the wheel clamp. A hint line "Ring: drag for radius, wheel for width" was added to the chart.
+- Draw-order test covers the planet and the comet at the pixel level; the guide band thickness test uses sample points on the ring.
+- The PR1 readability follow-up was not applied: its details are not in the repository artifacts (only in the review conversation) and none of the literals are in the plugin code touched here. Listed as a follow-up.
+
+## Budget (task 9.2)
+`git add -N .` + `git diff --stat` + `git reset -q`: 18 files, 805 insertions, 67 deletions. Source 221 + tests 584 = 805 changed lines; README 44; openspec artifacts 23. Excluding only openspec: 849 (budget 800, no `size:exception` pre-approved). Stopped here per the rule; no trimming done. No untracked files.

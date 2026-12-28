@@ -109,6 +109,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addFloat(layout, kBeltLevelId, "Belt Level", 0.0f, 1.0f, 0.0f, 0.0f, {}, kParameterVersionBelt);
     addFloat(layout, kBeltRadiusId, "Belt Radius", static_cast<float>(cartographer::kMinOrbitRadius),
              static_cast<float>(cartographer::kMaxOrbitRadius), 0.3f, 0.0f, {}, kParameterVersionBelt);
+
+    // Belt ring (hint 4). The skews put the defaults (200 ms, 0.006) near the middle and at about 28% of the knob travel.
+    layout.add(std::make_unique<juce::AudioParameterInt>(pid(kBeltCountId, kParameterVersionBeltRing), "Belt Rocks", 1, 24, 8));
+    {
+        juce::NormalisableRange<float> r(40.0f, 600.0f, 0.0f);
+        r.setSkewForCentre(200.0f);
+        layout.add(std::make_unique<juce::AudioParameterFloat>(pid(kBeltSizeId, kParameterVersionBeltRing), "Belt Size", r, 200.0f,
+                                                               juce::AudioParameterFloatAttributes().withLabel("ms")));
+    }
+    {
+        juce::NormalisableRange<float> r(0.0f, kBeltMaxWidth, 0.001f);
+        r.setSkewForCentre(0.03f);
+        layout.add(std::make_unique<juce::AudioParameterFloat>(pid(kBeltWidthId, kParameterVersionBeltRing), "Belt Width", r, 0.006f));
+    }
     return layout;
 }
 

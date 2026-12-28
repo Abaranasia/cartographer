@@ -321,7 +321,8 @@ CartographerEditor::CartographerEditor(CartographerAudioProcessor& p)
       chart_(p),
       meter_(p),
       inspector_(p.getValueTreeState()),
-      beltPanel_(p.getValueTreeState(), "Belt", {{kBeltLevelId, "Level"}, {kBeltRadiusId, "Radius"}}),
+      beltPanel_(p.getValueTreeState(), "Belt",
+                 {{kBeltLevelId, "Level"}, {kBeltRadiusId, "Radius"}, {kBeltCountId, "Rocks"}, {kBeltSizeId, "Size"}, {kBeltWidthId, "Width"}}),
       cometPanel_(p.getValueTreeState(), "Comets", {{kCometRateId, "Rate"}, {kCometLevelId, "Level"}})
 {
     setLookAndFeel(&laf_);
@@ -334,6 +335,7 @@ CartographerEditor::CartographerEditor(CartographerAudioProcessor& p)
         setActiveTab(ObjectTab::planet);
     };
     chart_.onObjectPicked = [this](int) { setActiveTab(ObjectTab::planet); };
+    chart_.onBeltPicked = [this] { setActiveTab(ObjectTab::belt); };
 
     title_.setText("CARTOGRAPHER", juce::dontSendNotification);
     title_.setFont(juce::FontOptions(20.0f, juce::Font::bold));
@@ -410,6 +412,7 @@ CartographerEditor::~CartographerEditor()
     }
     chart_.onSelectionChanged = nullptr;
     chart_.onObjectPicked = nullptr;
+    chart_.onBeltPicked = nullptr;
     setLookAndFeel(nullptr);
 }
 
@@ -420,7 +423,16 @@ juce::Component& CartographerEditor::panelFor(ObjectTab tab) noexcept
     return inspector_;
 }
 
-juce::Rectangle<int> CartographerEditor::panelBounds() const { return inspector_.getBounds(); }
+// The bounds of the active tab's own panel, so the answer stays right if the panels ever stop sharing one rectangle.
+juce::Rectangle<int> CartographerEditor::panelBounds() const
+{
+    switch (activeTab_) {
+        case ObjectTab::belt: return beltPanel_.getBounds();
+        case ObjectTab::comets: return cometPanel_.getBounds();
+        case ObjectTab::planet: break;
+    }
+    return inspector_.getBounds();
+}
 
 void CartographerEditor::setActiveTab(ObjectTab tab)
 {

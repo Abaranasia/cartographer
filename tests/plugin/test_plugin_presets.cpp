@@ -46,6 +46,9 @@ void scramble(CartographerAudioProcessor& p)
     setPlain(p, "align_tolerance", 17.3f);
     setPlain(p, "seed", 4321.0f);
     setPlain(p, "gravity", 0.77f);
+    setPlain(p, "belt_count", 19.0f);
+    setPlain(p, "belt_size", 333.0f);
+    setPlain(p, "belt_width", 0.11f);
     for (int i = 0; i < cp::kNumPlanets; ++i) {
         setPlain(p, planetId(i, "enable"), i % 2 == 0 ? 0.0f : 1.0f);
         setPlain(p, planetId(i, "radius"), 0.12f + 0.0713f * static_cast<float>(i));
@@ -126,7 +129,13 @@ TEST_CASE("Init preset equals the parameter defaults", "[plugin][presets]")
     scramble(p);
     REQUIRE(snapshot(p) != snapshot(defaults));
     REQUIRE(mgr.loadFactory(0).ok());
-    CHECK(snapshot(p) == snapshot(defaults));
+    // Element-wise with a tiny margin: the default of an int parameter such as belt_count comes out of JUCE as 7.9999995.
+    const auto loaded = snapshot(p), wanted = snapshot(defaults);
+    REQUIRE(loaded.size() == wanted.size());
+    for (std::size_t i = 0; i < loaded.size(); ++i) {
+        INFO("parameter " << presetIds()[i]);
+        CHECK(loaded[i] == Catch::Approx(wanted[i]).margin(1e-4));
+    }
     // The table itself also matches the defaults.
     for (const auto& [id, plain] : PresetManager::factoryPresetValues(0)) {
         INFO(id);
@@ -551,12 +560,25 @@ TEST_CASE("Preset bar constructs and the combo reflects preset names", "[plugin]
     CHECK(snap.isValid());
 }
 
-TEST_CASE("Factory presets keep the belt off at the default radius", "[plugin][presets][belt]")
+TEST_CASE("Factory presets keep the belt off at the default radius and carry the default Rocks, Size and Width",
+          "[plugin][presets][belt]")
 {
     for (int i = 0; i < PresetManager::numFactoryPresets(); ++i) {
         INFO(PresetManager::factoryPresetName(i));
-        bool sawLevel = false, sawRadius = false;
+        bool sawLevel = false, sawRadius = false, sawCount = false, sawSize = false, sawWidth = false;
         for (const auto& [id, plain] : PresetManager::factoryPresetValues(i)) {
+            if (id == "belt_count") {
+                sawCount = true;
+                CHECK(plain == 8.0f);
+            }
+            if (id == "belt_size") {
+                sawSize = true;
+                CHECK(plain == Catch::Approx(200.0f));
+            }
+            if (id == "belt_width") {
+                sawWidth = true;
+                CHECK(plain == Catch::Approx(0.006f));
+            }
             if (id == "belt_level") {
                 sawLevel = true;
                 CHECK(plain == 0.0f);
@@ -568,5 +590,8 @@ TEST_CASE("Factory presets keep the belt off at the default radius", "[plugin][p
         }
         CHECK(sawLevel);
         CHECK(sawRadius);
+        CHECK(sawCount);
+        CHECK(sawSize);
+        CHECK(sawWidth);
     }
 }

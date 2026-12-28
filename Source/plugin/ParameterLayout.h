@@ -14,6 +14,7 @@ inline constexpr int kNumPlanets = cartographer::kMaxPlanets;
 inline constexpr int kParameterVersion = 1;
 inline constexpr int kParameterVersionComets = 2; // version hint of the comet parameters (appended after the planets)
 inline constexpr int kParameterVersionBelt = 3;   // version hint of the asteroid belt parameters (appended after the comets)
+inline constexpr int kParameterVersionBeltRing = 4; // version hint of belt_count, belt_size and belt_width (appended after belt_radius)
 inline constexpr int kStateSchemaVersion = 1;
 
 // Global parameter IDs.
@@ -43,6 +44,12 @@ inline constexpr const char* kCometLevelId = "comet_level"; // sweep depth, bell
 // Asteroid belt parameters, appended after the comet IDs (version hint 3).
 inline constexpr const char* kBeltLevelId = "belt_level";   // 0 = no belt
 inline constexpr const char* kBeltRadiusId = "belt_radius"; // belt grain pitch, like a planet radius (0.3 = no transposition)
+
+// Belt-ring parameters, appended after belt_radius (version hint 4).
+inline constexpr const char* kBeltCountId = "belt_count"; // "Rocks": mean number of live belt grains at level 1
+inline constexpr const char* kBeltSizeId = "belt_size";   // belt grain length, ms
+inline constexpr const char* kBeltWidthId = "belt_width"; // ring half-width in map units: the pitch spread
+inline constexpr float kBeltMaxWidth = 0.2f;
 
 // Per-planet IDs: "p1_enable", "p1_radius", "p1_phase", "p1_ecc", "p1_level", "p1_moons" ... "p6_*".
 inline constexpr const char* kPlanetEnableSuffix = "enable";
