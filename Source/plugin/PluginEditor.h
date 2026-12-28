@@ -26,7 +26,11 @@ public:
     Knob(juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& caption);
     void resized() override;
 
+    const juce::String& paramId() const noexcept { return paramId_; }
+    juce::Slider& slider() noexcept { return slider_; }
+
 private:
+    juce::String paramId_;
     juce::Slider slider_{juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow};
     juce::Label label_;
     std::unique_ptr<SliderAttachment> attachment_;
@@ -39,6 +43,8 @@ public:
     void setPlanet(int planetIndex);
     void paint(juce::Graphics&) override;
     void resized() override;
+    // The four knobs of the shown planet (radius, phase, eccentricity, level).
+    std::vector<Knob*> knobs() const;
 
 private:
     juce::AudioProcessorValueTreeState& state_;
@@ -51,6 +57,26 @@ private:
     std::array<std::unique_ptr<Knob>, 4> knobs_;
     int planet_ = 0;
 };
+
+// A titled row of knobs for one object tab (Belt, Comets). The knobs keep their attachments while the panel is hidden.
+class KnobPanel : public juce::Component {
+public:
+    struct Spec {
+        const char* id;
+        const char* caption;
+    };
+    KnobPanel(juce::AudioProcessorValueTreeState& state, const juce::String& title, std::vector<Spec> specs);
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    std::vector<Knob*> knobs() const;
+
+private:
+    juce::Label title_;
+    std::vector<std::unique_ptr<Knob>> knobs_;
+};
+
+// The object whose controls fill the tab panel under the global knobs.
+enum class ObjectTab { planet, belt, comets };
 
 // Compact preset browser: combo (Factory then User), previous/next, Save and Delete. All logic is in PresetManager;
 // this component only presents it. The shown text and the Delete button follow the processor state (polled at 4 Hz,
@@ -97,11 +123,22 @@ public:
 
     StarChart& starChart() noexcept { return chart_; }
     PresetBar& presetBar() noexcept { return presetBar_; }
-    // Bounds of the parameter knobs in editor coordinates (for layout tests).
+    // Bounds, in editor coordinates, of the knobs visible now: the 15 global knobs, then the active tab's knobs.
     std::vector<juce::Rectangle<int>> knobBounds() const;
+    std::vector<Knob*> visibleKnobs() const;
+    // Every knob that exists, including those of hidden tabs (the current planet's inspector knobs only).
+    std::vector<Knob*> allKnobs() const;
+    juce::Rectangle<int> meterBounds() const { return meter_.getBounds(); }
+    juce::Rectangle<int> panelBounds() const;
+
+    ObjectTab activeTab() const noexcept { return activeTab_; }
+    // Shows one tab. This never touches the chart selection or any parameter.
+    void setActiveTab(ObjectTab tab);
+    juce::TextButton& tabButton(ObjectTab tab) noexcept { return tabButtons_[static_cast<std::size_t>(tab)]; }
 
 private:
     void releaseForceAlignmentSoon();
+    juce::Component& panelFor(ObjectTab tab) noexcept;
 
     CartographerAudioProcessor& processor_;
     CartographerLookAndFeel laf_;
@@ -113,8 +150,12 @@ private:
     juce::ComboBox modeBox_;
     juce::ToggleButton droneAlwaysOn_{"Drone Always On"};
     juce::TextButton forceButton_{"Force Alignment"};
-    std::vector<std::unique_ptr<Knob>> knobs_;
+    std::vector<std::unique_ptr<Knob>> knobs_; // the 15 global knobs
     PlanetInspector inspector_;
+    KnobPanel beltPanel_;
+    KnobPanel cometPanel_;
+    std::array<juce::TextButton, 3> tabButtons_;
+    ObjectTab activeTab_ = ObjectTab::planet;
     std::unique_ptr<ComboAttachment> modeAttachment_;
     std::unique_ptr<ButtonAttachment> droneAttachment_;
     bool forceHeld_ = false;

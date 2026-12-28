@@ -6,11 +6,23 @@
 
 namespace cartographer::plugin {
 
+namespace {
+constexpr int kMaxKnobRowHeight = 84;
+constexpr int kGridCols = 5;
+constexpr int kGridRows = 3;
+constexpr int kMeterStripWidth = 16;
+constexpr int kTabsGap = 6;
+constexpr int kTabStripHeight = 26;
+constexpr int kMinPanelHeight = 150;
+constexpr int kTabRadioGroup = 0x7461; // "ta"
+} // namespace
+
 int rightPanelWidth(int editorWidth) noexcept { return std::clamp(static_cast<int>(static_cast<float>(editorWidth) * 0.36f), 330, 400); }
 
 // ---------------------------------------------------------------- Knob
 
 Knob::Knob(juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& caption)
+    : paramId_(paramId)
 {
     slider_.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 16);
     slider_.setPopupDisplayEnabled(false, false, nullptr);
@@ -33,6 +45,18 @@ void Knob::resized()
 }
 
 // ---------------------------------------------------------------- PlanetInspector
+
+namespace {
+constexpr int kMinPanelSlots = 4; // a panel with fewer knobs keeps the planet inspector's knob width
+
+void paintPanelFrame(juce::Graphics& g, juce::Rectangle<float> bounds)
+{
+    g.setColour(palette::panel);
+    g.fillRoundedRectangle(bounds, 6.0f);
+    g.setColour(palette::ring.withAlpha(0.6f));
+    g.drawRoundedRectangle(bounds.reduced(0.5f), 6.0f, 1.0f);
+}
+} // namespace
 
 PlanetInspector::PlanetInspector(juce::AudioProcessorValueTreeState& state) : state_(state)
 {
@@ -73,10 +97,7 @@ void PlanetInspector::setPlanet(int planetIndex)
 
 void PlanetInspector::paint(juce::Graphics& g)
 {
-    g.setColour(palette::panel);
-    g.fillRoundedRectangle(getLocalBounds().toFloat(), 6.0f);
-    g.setColour(palette::ring.withAlpha(0.6f));
-    g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 6.0f, 1.0f);
+    paintPanelFrame(g, getLocalBounds().toFloat());
 }
 
 void PlanetInspector::resized()
@@ -91,6 +112,46 @@ void PlanetInspector::resized()
     const int w = r.getWidth() / 4;
     for (int i = 0; i < 4; ++i)
         if (knobs_[static_cast<std::size_t>(i)]) knobs_[static_cast<std::size_t>(i)]->setBounds(r.removeFromLeft(w));
+}
+
+std::vector<Knob*> PlanetInspector::knobs() const
+{
+    std::vector<Knob*> out;
+    for (const auto& k : knobs_)
+        if (k) out.push_back(k.get());
+    return out;
+}
+
+// ---------------------------------------------------------------- KnobPanel
+
+KnobPanel::KnobPanel(juce::AudioProcessorValueTreeState& state, const juce::String& title, std::vector<Spec> specs)
+{
+    title_.setText(title, juce::dontSendNotification);
+    title_.setFont(juce::FontOptions(15.0f, juce::Font::bold));
+    title_.setColour(juce::Label::textColourId, palette::accent);
+    addAndMakeVisible(title_);
+    for (const auto& s : specs) {
+        knobs_.push_back(std::make_unique<Knob>(state, s.id, s.caption));
+        addAndMakeVisible(*knobs_.back());
+    }
+}
+
+void KnobPanel::paint(juce::Graphics& g) { paintPanelFrame(g, getLocalBounds().toFloat()); }
+
+void KnobPanel::resized()
+{
+    auto r = getLocalBounds().reduced(8, 6);
+    title_.setBounds(r.removeFromTop(24));
+    r.removeFromTop(4);
+    const int w = r.getWidth() / std::max(kMinPanelSlots, static_cast<int>(knobs_.size()));
+    for (auto& k : knobs_) k->setBounds(r.removeFromLeft(w));
+}
+
+std::vector<Knob*> KnobPanel::knobs() const
+{
+    std::vector<Knob*> out;
+    for (const auto& k : knobs_) out.push_back(k.get());
+    return out;
 }
 
 // ---------------------------------------------------------------- PresetBar
@@ -259,14 +320,20 @@ CartographerEditor::CartographerEditor(CartographerAudioProcessor& p)
       presetBar_(p),
       chart_(p),
       meter_(p),
-      inspector_(p.getValueTreeState())
+      inspector_(p.getValueTreeState()),
+      beltPanel_(p.getValueTreeState(), "Belt", {{kBeltLevelId, "Level"}, {kBeltRadiusId, "Radius"}}),
+      cometPanel_(p.getValueTreeState(), "Comets", {{kCometRateId, "Rate"}, {kCometLevelId, "Level"}})
 {
     setLookAndFeel(&laf_);
     auto& state = p.getValueTreeState();
 
     addAndMakeVisible(presetBar_);
     addAndMakeVisible(chart_);
-    chart_.onSelectionChanged = [this](int idx) { inspector_.setPlanet(idx); };
+    chart_.onSelectionChanged = [this](int idx) {
+        inspector_.setPlanet(idx);
+        setActiveTab(ObjectTab::planet);
+    };
+    chart_.onObjectPicked = [this](int) { setActiveTab(ObjectTab::planet); };
 
     title_.setText("CARTOGRAPHER", juce::dontSendNotification);
     title_.setFont(juce::FontOptions(20.0f, juce::Font::bold));
@@ -305,15 +372,26 @@ CartographerEditor::CartographerEditor(CartographerAudioProcessor& p)
                           {kMoonsMixId, "Moons"},      {kGrainLevelId, "Grains"},     {kNoiseLevelId, "Noise"},
                           {kSolarActivityId, "Solar"}, {kGravityId, "Gravity"},       {kTimeScaleId, "Time"},
                           {kSnapId, "Snap"},           {kReverbMixId, "Reverb"},      {kReverbSizeId, "Size"},
-                          {kMasterVolumeId, "Master"}, {kAlignToleranceId, "Align Tol"}, {kSeedId, "Seed"},
-                          {kCometRateId, "Comet Rate"}, {kCometLevelId, "Comet Lvl"},
-                          {kBeltLevelId, "Belt Lvl"},  {kBeltRadiusId, "Belt Rad"}};
+                          {kMasterVolumeId, "Master"}, {kAlignToleranceId, "Align Tol"}, {kSeedId, "Seed"}};
     for (const auto& s : specs) {
         knobs_.push_back(std::make_unique<Knob>(state, s.id, s.caption));
         addAndMakeVisible(*knobs_.back());
     }
     addAndMakeVisible(meter_);
-    addAndMakeVisible(inspector_);
+    addChildComponent(inspector_);
+    addChildComponent(beltPanel_);
+    addChildComponent(cometPanel_);
+
+    const char* tabNames[] = {"Planet", "Belt", "Comets"};
+    for (std::size_t i = 0; i < tabButtons_.size(); ++i) {
+        auto& b = tabButtons_[i];
+        b.setButtonText(tabNames[i]);
+        b.setRadioGroupId(kTabRadioGroup);
+        b.setClickingTogglesState(true);
+        b.onClick = [this, i] { setActiveTab(static_cast<ObjectTab>(i)); };
+        addAndMakeVisible(b);
+    }
+    setActiveTab(ObjectTab::planet);
 
     setResizable(true, true);
     setResizeLimits(760, 560, 1700, 1200);
@@ -331,14 +409,51 @@ CartographerEditor::~CartographerEditor()
         forceHeld_ = false;
     }
     chart_.onSelectionChanged = nullptr;
+    chart_.onObjectPicked = nullptr;
     setLookAndFeel(nullptr);
+}
+
+juce::Component& CartographerEditor::panelFor(ObjectTab tab) noexcept
+{
+    if (tab == ObjectTab::belt) return beltPanel_;
+    if (tab == ObjectTab::comets) return cometPanel_;
+    return inspector_;
+}
+
+juce::Rectangle<int> CartographerEditor::panelBounds() const { return inspector_.getBounds(); }
+
+void CartographerEditor::setActiveTab(ObjectTab tab)
+{
+    activeTab_ = tab;
+    for (const auto t : {ObjectTab::planet, ObjectTab::belt, ObjectTab::comets}) {
+        panelFor(t).setVisible(t == tab);
+        tabButton(t).setToggleState(t == tab, juce::dontSendNotification);
+    }
+}
+
+std::vector<Knob*> CartographerEditor::visibleKnobs() const
+{
+    std::vector<Knob*> out;
+    for (const auto& k : knobs_) out.push_back(k.get());
+    const auto own = activeTab_ == ObjectTab::belt ? beltPanel_.knobs()
+                     : activeTab_ == ObjectTab::comets ? cometPanel_.knobs()
+                                                       : inspector_.knobs();
+    out.insert(out.end(), own.begin(), own.end());
+    return out;
+}
+
+std::vector<Knob*> CartographerEditor::allKnobs() const
+{
+    std::vector<Knob*> out;
+    for (const auto& k : knobs_) out.push_back(k.get());
+    for (const auto& group : {inspector_.knobs(), beltPanel_.knobs(), cometPanel_.knobs()}) out.insert(out.end(), group.begin(), group.end());
+    return out;
 }
 
 std::vector<juce::Rectangle<int>> CartographerEditor::knobBounds() const
 {
     std::vector<juce::Rectangle<int>> bounds;
-    bounds.reserve(knobs_.size());
-    for (const auto& k : knobs_) bounds.push_back(k->getBounds());
+    for (const auto* k : visibleKnobs()) bounds.push_back(getLocalArea(k, k->getLocalBounds()));
     return bounds;
 }
 
@@ -382,19 +497,23 @@ void CartographerEditor::resized()
     droneAlwaysOn_.setBounds(row);
     right.removeFromTop(6);
 
-    const int inspectorH = std::max(150, right.getHeight() - 4 * 84);
-    auto grid = right.removeFromTop(right.getHeight() - inspectorH - 6);
-    const int cols = 5, rows = 4; // 19 knobs, the level meter takes the last cell (20)
-    const int cw = grid.getWidth() / cols, ch = grid.getHeight() / rows;
+    // 15 global knobs in a 5x3 grid with the level meter as a narrow strip on its right, then the tab strip and the
+    // tab panel. The rows shrink (never below the point where the panel stays 150 px) on short editors.
+    const int rowH = std::min(kMaxKnobRowHeight, (right.getHeight() - kTabsGap - kTabStripHeight - kMinPanelHeight) / kGridRows);
+    auto grid = right.removeFromTop(rowH * kGridRows);
+    meter_.setBounds(grid.removeFromRight(kMeterStripWidth));
+    const int cw = grid.getWidth() / kGridCols;
     for (std::size_t i = 0; i < knobs_.size(); ++i) {
-        const int cx = static_cast<int>(i) % cols, cy = static_cast<int>(i) / cols;
-        knobs_[i]->setBounds(grid.getX() + cx * cw, grid.getY() + cy * ch, cw, ch);
+        const int cx = static_cast<int>(i) % kGridCols, cy = static_cast<int>(i) / kGridCols;
+        knobs_[i]->setBounds(grid.getX() + cx * cw, grid.getY() + cy * rowH, cw, rowH);
     }
-    // Last grid cell: the level meter.
-    meter_.setBounds(grid.getX() + 4 * cw + cw / 2 - 10, grid.getY() + 3 * ch + 6, 20, ch - 12);
 
-    right.removeFromTop(6);
-    inspector_.setBounds(right);
+    right.removeFromTop(kTabsGap);
+    auto tabs = right.removeFromTop(kTabStripHeight);
+    const int tw = tabs.getWidth() / static_cast<int>(tabButtons_.size());
+    for (std::size_t i = 0; i < tabButtons_.size(); ++i)
+        tabButtons_[i].setBounds(i + 1 == tabButtons_.size() ? tabs : tabs.removeFromLeft(tw));
+    for (const auto t : {ObjectTab::planet, ObjectTab::belt, ObjectTab::comets}) panelFor(t).setBounds(right);
 }
 
 } // namespace cartographer::plugin

@@ -66,11 +66,11 @@ PR1 trim plan if the forecast exceeds 800: split into PR1a (GrainCloud, buffer, 
 ## PR2 Editor tabs (branch feat/belt-ring-tabs, base PR1)
 
 ### Phase 6: Tabs (spec: object-tabs)
-- [ ] 6.1 RED `tests/plugin/test_plugin_editor.cpp`: rewrite knob tests. Per tab at 760x560, 900x640, 1700x1200: knobs, meter and panel inside bounds, no overlap, panel >= 150 px at 760x560; `knobBounds()` has Planet 19, Comets 17, no hidden-tab knobs; exactly one tab active; `setPlanet(i)` activates Planet.
-- [ ] 6.2 RED: manual tab switch leaves chart selection and parameters unchanged; the parameter set and attachments equal the baseline.
-- [ ] 6.3 GREEN `Source/plugin/PluginEditor.h/.cpp`: `ObjectTab` enum, 3 radio `TextButton`s, Belt and Comets `KnobPanel`, 16 px meter strip, row height `min(84, (available-182)/3)`; hidden panels keep attachments. Belt panel holds Level and Radius only until PR3.
-- [ ] 6.4 RED/GREEN: `StarChart.h/.cpp` `onObjectPicked` callback on every planet press or wheel (including the selected planet); editor switches to Planet. Test: clicking the selected planet leaves the Belt tab.
-- [ ] 6.5 Full plugin ctest; diff under 800 lines.
+- [x] 6.1 RED `tests/plugin/test_plugin_editor.cpp`: rewrite knob tests. Per tab at 760x560, 900x640, 1700x1200: knobs, meter and panel inside bounds, no overlap, panel >= 150 px at 760x560; `knobBounds()` has Planet 19, Comets 17, no hidden-tab knobs; exactly one tab active; `setPlanet(i)` activates Planet.
+- [x] 6.2 RED: manual tab switch leaves chart selection and parameters unchanged; the parameter set and attachments equal the baseline.
+- [x] 6.3 GREEN `Source/plugin/PluginEditor.h/.cpp`: `ObjectTab` enum, 3 radio `TextButton`s, Belt and Comets `KnobPanel`, 16 px meter strip, row height `min(84, (available-182)/3)`; hidden panels keep attachments. Belt panel holds Level and Radius only until PR3.
+- [x] 6.4 RED/GREEN: `StarChart.h/.cpp` `onObjectPicked` callback on every planet press or wheel (including the selected planet); editor switches to Planet. Test: clicking the selected planet leaves the Belt tab.
+- [x] 6.5 (plugin ctest 269/269, core 212/212; PR2 diff 451 changed lines) Full plugin ctest; diff under 800 lines.
 
 ## PR3 Plugin and ring (branch feat/belt-ring-plugin, base PR2)
 

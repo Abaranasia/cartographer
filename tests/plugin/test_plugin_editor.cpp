@@ -81,29 +81,235 @@ TEST_CASE("The right panel width is clamp(w * 0.36, 330, 400)", "[plugin][editor
     CHECK(cp::rightPanelWidth(1700) == 400);
 }
 
-TEST_CASE("All 19 knobs fit inside the editor without overlapping the level meter or each other", "[plugin][editor][comet][belt]")
+namespace {
+
+struct TabCase {
+    cp::ObjectTab tab;
+    const char* name;
+    std::size_t visibleKnobs; // 15 global knobs plus the tab's own
+};
+// Belt holds Level and Radius only until the belt-ring parameters arrive.
+const TabCase kTabCases[] = {{cp::ObjectTab::planet, "planet", 19}, {cp::ObjectTab::belt, "belt", 17}, {cp::ObjectTab::comets, "comets", 17}};
+constexpr int kGlobalKnobs = 15;
+
+std::unique_ptr<juce::AudioProcessorEditor> makeEditor(CartographerAudioProcessor& p, cp::CartographerEditor*& out)
+{
+    std::unique_ptr<juce::AudioProcessorEditor> owner(p.createEditor());
+    out = dynamic_cast<cp::CartographerEditor*>(owner.get());
+    return owner;
+}
+
+juce::MouseEvent mouseAt(juce::Component& c, juce::Point<float> pos)
+{
+    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pos, juce::ModifierKeys(), 1.0f, 0.0f, 0.0f, 0.0f,
+                            0.0f, &c, &c, juce::Time::getCurrentTime(), pos, juce::Time::getCurrentTime(), 1, false);
+}
+
+std::vector<std::string> paramIdsOf(const std::vector<cp::Knob*>& knobs)
+{
+    std::vector<std::string> ids;
+    for (const auto* k : knobs) ids.push_back(k->paramId().toStdString());
+    return ids;
+}
+
+} // namespace
+
+TEST_CASE("Every tab fits at 760x560, 900x640 and 1700x1200 without overlap", "[plugin][editor][tabs]")
 {
     CartographerAudioProcessor p;
-    auto* editor = dynamic_cast<cp::CartographerEditor*>(p.createEditor());
+    cp::CartographerEditor* editor = nullptr;
+    auto owner = makeEditor(p, editor);
     REQUIRE(editor != nullptr);
-    std::unique_ptr<juce::AudioProcessorEditor> owner(editor);
 
     for (const auto& size : {juce::Point<int>{760, 560}, juce::Point<int>{900, 640}, juce::Point<int>{1700, 1200}}) {
-        editor->setSize(size.x, size.y);
-        INFO("editor " << size.x << "x" << size.y);
-        const auto boxes = editor->knobBounds();
-        REQUIRE(boxes.size() == 19); // 15 existing knobs plus Comet Rate / Level and Belt Lvl / Rad
-        const auto bounds = editor->getLocalBounds();
-        for (std::size_t i = 0; i < boxes.size(); ++i) {
-            INFO("knob " << i);
-            CHECK(boxes[i].getWidth() > 0);
-            CHECK(boxes[i].getHeight() > 0);
-            CHECK(bounds.contains(boxes[i]));
-            for (std::size_t j = i + 1; j < boxes.size(); ++j) {
-                INFO("vs knob " << j);
-                CHECK_FALSE(boxes[i].intersects(boxes[j]));
+        for (const auto& tc : kTabCases) {
+            editor->setSize(size.x, size.y);
+            editor->setActiveTab(tc.tab);
+            INFO("editor " << size.x << "x" << size.y << ", tab " << tc.name);
+            const auto boxes = editor->knobBounds();
+            REQUIRE(boxes.size() == tc.visibleKnobs);
+            const auto bounds = editor->getLocalBounds();
+            const auto panel = editor->panelBounds();
+            const auto meter = editor->meterBounds();
+            CHECK(panel.getHeight() >= 150);
+            CHECK(bounds.contains(panel));
+            CHECK(meter.getWidth() == 16);
+            CHECK(bounds.contains(meter));
+            CHECK_FALSE(meter.intersects(panel));
+            for (std::size_t i = 0; i < boxes.size(); ++i) {
+                INFO("knob " << i);
+                CHECK(boxes[i].getWidth() > 0);
+                CHECK(boxes[i].getHeight() > 0);
+                CHECK(bounds.contains(boxes[i]));
+                CHECK_FALSE(boxes[i].intersects(meter));
+                // The 15 global knobs sit above the panel; the tab's own knobs sit inside it.
+                if (i < static_cast<std::size_t>(kGlobalKnobs)) CHECK_FALSE(boxes[i].intersects(panel));
+                else CHECK(panel.contains(boxes[i]));
+                for (std::size_t j = i + 1; j < boxes.size(); ++j) {
+                    INFO("vs knob " << j);
+                    CHECK_FALSE(boxes[i].intersects(boxes[j]));
+                }
             }
         }
+    }
+}
+
+TEST_CASE("Exactly one tab is active and knobBounds lists only the visible knobs", "[plugin][editor][tabs]")
+{
+    CartographerAudioProcessor p;
+    cp::CartographerEditor* editor = nullptr;
+    auto owner = makeEditor(p, editor);
+    REQUIRE(editor != nullptr);
+    CHECK(editor->activeTab() == cp::ObjectTab::planet); // the default
+
+    const std::vector<std::string> comet = {"comet_rate", "comet_level"};
+    const std::vector<std::string> belt = {"belt_level", "belt_radius"};
+    for (const auto& tc : kTabCases) {
+        editor->setActiveTab(tc.tab);
+        INFO("tab " << tc.name);
+        CHECK(editor->activeTab() == tc.tab);
+        int active = 0;
+        for (const auto& other : kTabCases) active += editor->tabButton(other.tab).getToggleState() ? 1 : 0;
+        CHECK(active == 1);
+        CHECK(editor->tabButton(tc.tab).getToggleState());
+
+        const auto ids = paramIdsOf(editor->visibleKnobs());
+        REQUIRE(ids.size() == tc.visibleKnobs);
+        const std::vector<std::string> own(ids.begin() + kGlobalKnobs, ids.end());
+        if (tc.tab == cp::ObjectTab::belt) CHECK(own == belt);
+        if (tc.tab == cp::ObjectTab::comets) CHECK(own == comet);
+        if (tc.tab == cp::ObjectTab::planet) {
+            const std::vector<std::string> planet1 = {"p1_radius", "p1_phase", "p1_ecc", "p1_level"};
+            CHECK(own == planet1);
+        }
+        // Knobs of the other tabs never appear.
+        for (const auto& id : own) {
+            if (tc.tab != cp::ObjectTab::belt) CHECK(id.rfind("belt_", 0) != 0);
+            if (tc.tab != cp::ObjectTab::comets) CHECK(id.rfind("comet_", 0) != 0);
+            if (tc.tab != cp::ObjectTab::planet) CHECK(id.rfind("p1_", 0) != 0);
+        }
+    }
+}
+
+TEST_CASE("setPlanet through the chart activates the Planet tab", "[plugin][editor][tabs]")
+{
+    CartographerAudioProcessor p;
+    cp::CartographerEditor* editor = nullptr;
+    auto owner = makeEditor(p, editor);
+    REQUIRE(editor != nullptr);
+    for (const auto from : {cp::ObjectTab::belt, cp::ObjectTab::comets}) {
+        editor->setActiveTab(from);
+        const int target = from == cp::ObjectTab::belt ? 2 : 3;
+        editor->starChart().setSelectedPlanet(target);
+        CHECK(editor->activeTab() == cp::ObjectTab::planet);
+        const auto ids = paramIdsOf(editor->visibleKnobs());
+        REQUIRE(ids.size() == 19);
+        CHECK(ids[kGlobalKnobs] == "p" + std::to_string(target + 1) + "_radius");
+    }
+}
+
+TEST_CASE("Switching tabs by hand leaves chart selection and parameters unchanged", "[plugin][editor][tabs]")
+{
+    CartographerAudioProcessor p;
+    cp::CartographerEditor* editor = nullptr;
+    auto owner = makeEditor(p, editor);
+    REQUIRE(editor != nullptr);
+    editor->starChart().setSelectedPlanet(3);
+
+    auto snapshot = [&p] {
+        std::vector<float> values;
+        for (auto* prm : p.getParameters())
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(prm)) values.push_back(r->getValue());
+        return values;
+    };
+    const auto before = snapshot();
+    REQUIRE(before.size() == allExpectedIds(cp::kNumPlanets).size());
+
+    for (const auto to : {cp::ObjectTab::belt, cp::ObjectTab::comets, cp::ObjectTab::planet}) {
+        editor->tabButton(to).setToggleState(true, juce::sendNotificationSync); // what a click does
+        CHECK(editor->activeTab() == to);
+        CHECK(editor->starChart().selectedPlanet() == 3);
+        CHECK(snapshot() == before);
+    }
+    // Back on Planet, the inspector still shows planet 4.
+    CHECK(paramIdsOf(editor->visibleKnobs())[kGlobalKnobs] == "p4_radius");
+}
+
+TEST_CASE("The tabs add no parameters and every knob, visible or not, still drives its own ID", "[plugin][editor][tabs]")
+{
+    CartographerAudioProcessor p;
+    cp::CartographerEditor* editor = nullptr;
+    auto owner = makeEditor(p, editor);
+    REQUIRE(editor != nullptr);
+
+    std::vector<std::string> ids;
+    for (auto* prm : p.getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(prm)) ids.push_back(r->getParameterID().toStdString());
+    CHECK(ids == allExpectedIds(cp::kNumPlanets));
+
+    editor->setActiveTab(cp::ObjectTab::planet); // Belt and Comets are hidden now
+    const auto knobs = editor->allKnobs();
+    // 15 global, 4 planet inspector, 2 comet, 2 belt.
+    REQUIRE(knobs.size() == 23);
+    std::set<std::string> seen;
+    for (auto* k : knobs) {
+        const auto id = k->paramId().toStdString();
+        INFO("knob " << id);
+        CHECK(seen.insert(id).second); // no two knobs share a parameter
+        auto& slider = k->slider();
+        const double mid = 0.5 * (slider.getMinimum() + slider.getMaximum());
+        const double target = slider.getValue() < mid ? slider.getMaximum() : slider.getMinimum();
+        slider.setValue(target, juce::sendNotificationSync);
+        const auto& prm = param(p, id);
+        CHECK(static_cast<double>(prm.convertFrom0to1(prm.getValue())) ==
+              Catch::Approx(target).epsilon(0.01).margin(0.01 * (slider.getMaximum() - slider.getMinimum())));
+    }
+    for (const auto& id : {"comet_rate", "comet_level", "belt_level", "belt_radius"}) CHECK(seen.count(id) == 1);
+}
+
+TEST_CASE("Pressing or wheeling over a planet, even the selected one, returns to the Planet tab", "[plugin][editor][tabs]")
+{
+    CartographerAudioProcessor p;
+    cp::CartographerEditor* editor = nullptr;
+    auto owner = makeEditor(p, editor);
+    REQUIRE(editor != nullptr);
+    auto& chart = editor->starChart();
+    REQUIRE(chart.selectedPlanet() == 0);
+    const auto onPlanet0 = chart.mapToScreen(chart.planetMapPosition(0));
+    REQUIRE(chart.planetAt(onPlanet0) == 0);
+
+    SECTION("press on the already selected planet")
+    {
+        editor->setActiveTab(cp::ObjectTab::belt);
+        chart.mouseDown(mouseAt(chart, onPlanet0));
+        chart.mouseUp(mouseAt(chart, onPlanet0));
+        CHECK(chart.selectedPlanet() == 0);
+        CHECK(editor->activeTab() == cp::ObjectTab::planet);
+    }
+    SECTION("wheel on the already selected planet")
+    {
+        editor->setActiveTab(cp::ObjectTab::comets);
+        chart.mouseWheelMove(mouseAt(chart, onPlanet0), juce::MouseWheelDetails{0.0f, 0.1f, false, false, false});
+        CHECK(chart.selectedPlanet() == 0);
+        CHECK(editor->activeTab() == cp::ObjectTab::planet);
+    }
+    SECTION("press on another planet selects it and the tab")
+    {
+        editor->setActiveTab(cp::ObjectTab::belt);
+        const auto onPlanet2 = chart.mapToScreen(chart.planetMapPosition(2));
+        REQUIRE(chart.planetAt(onPlanet2) == 2);
+        chart.mouseDown(mouseAt(chart, onPlanet2));
+        chart.mouseUp(mouseAt(chart, onPlanet2));
+        CHECK(chart.selectedPlanet() == 2);
+        CHECK(editor->activeTab() == cp::ObjectTab::planet);
+    }
+    SECTION("press on empty space leaves the active tab alone")
+    {
+        editor->setActiveTab(cp::ObjectTab::comets);
+        REQUIRE(chart.planetAt({-50.0f, -50.0f}) == -1);
+        chart.mouseDown(mouseAt(chart, {-50.0f, -50.0f}));
+        chart.mouseUp(mouseAt(chart, {-50.0f, -50.0f}));
+        CHECK(editor->activeTab() == cp::ObjectTab::comets);
     }
 }
 

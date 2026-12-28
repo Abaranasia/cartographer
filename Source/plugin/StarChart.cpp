@@ -149,6 +149,7 @@ void StarChart::mouseDown(const juce::MouseEvent& e)
     const int idx = planetAt(e.position);
     if (idx < 0) return;
     setSelectedPlanet(idx);
+    if (onObjectPicked) onObjectPicked(idx);
     dragging_ = idx;
     dragMoved_ = false;
     beginGestures(idx);
@@ -197,6 +198,7 @@ void StarChart::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheel
         p->endChangeGesture();
     }
     setSelectedPlanet(idx);
+    if (onObjectPicked) onObjectPicked(idx);
 }
 
 void StarChart::timerCallback()
