@@ -75,6 +75,8 @@ private:
     std::atomic<float>* alignTolerance_ = nullptr;
     std::atomic<float>* seed_ = nullptr;
     std::atomic<float>* forceAlignment_ = nullptr;
+    std::atomic<float>* cometRate_ = nullptr;
+    std::atomic<float>* cometLevel_ = nullptr;
 
     cartographer::Engine engine_;
 

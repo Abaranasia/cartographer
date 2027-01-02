@@ -1,4 +1,6 @@
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <set>
 
 #include "PluginEditor.h"
@@ -68,4 +70,99 @@ TEST_CASE("Editor can be destroyed while audio keeps running", "[plugin][editor]
     }
     const auto r = render(p, 4800, 256);
     CHECK(allFinite(r.left));
+}
+
+TEST_CASE("The right panel width is clamp(w * 0.36, 330, 400)", "[plugin][editor]")
+{
+    CHECK(cp::rightPanelWidth(760) == 330);  // 273.6 clamps up
+    CHECK(cp::rightPanelWidth(900) == 330);  // 324 clamps up
+    CHECK(cp::rightPanelWidth(1000) == 360);
+    CHECK(cp::rightPanelWidth(1200) == 400); // 432 clamps down
+    CHECK(cp::rightPanelWidth(1700) == 400);
+}
+
+TEST_CASE("All 17 knobs fit inside the editor without overlapping", "[plugin][editor][comet]")
+{
+    CartographerAudioProcessor p;
+    auto* editor = dynamic_cast<cp::CartographerEditor*>(p.createEditor());
+    REQUIRE(editor != nullptr);
+    std::unique_ptr<juce::AudioProcessorEditor> owner(editor);
+
+    for (const auto& size : {juce::Point<int>{760, 560}, juce::Point<int>{900, 640}, juce::Point<int>{1700, 1200}}) {
+        editor->setSize(size.x, size.y);
+        INFO("editor " << size.x << "x" << size.y);
+        const auto boxes = editor->knobBounds();
+        REQUIRE(boxes.size() == 17); // 15 existing knobs plus Comet Rate and Comet Level
+        const auto bounds = editor->getLocalBounds();
+        for (std::size_t i = 0; i < boxes.size(); ++i) {
+            INFO("knob " << i);
+            CHECK(boxes[i].getWidth() > 0);
+            CHECK(boxes[i].getHeight() > 0);
+            CHECK(bounds.contains(boxes[i]));
+            for (std::size_t j = i + 1; j < boxes.size(); ++j) {
+                INFO("vs knob " << j);
+                CHECK_FALSE(boxes[i].intersects(boxes[j]));
+            }
+        }
+    }
+}
+
+TEST_CASE("The comet tail points away from the star and grows with proximity", "[plugin][editor][comet]")
+{
+    using cp::StarChart;
+    const juce::Point<double> head{0.6, 0.0};
+    const auto far = StarChart::cometTailEnd(head, 0.6, 0.0, 0.0);
+    const auto near = StarChart::cometTailEnd(head, 0.6, 0.0, 1.0);
+    // Anti-sunward: the tail end is farther from the star than the head, on the same ray.
+    CHECK(far.x == Catch::Approx(0.6 + 0.08).margin(1e-9));
+    CHECK(near.x == Catch::Approx(0.6 + 0.08 + 0.35).margin(1e-9));
+    CHECK(far.y == Catch::Approx(0.0).margin(1e-9));
+    CHECK(near.y == Catch::Approx(0.0).margin(1e-9));
+    CHECK(head.getDistanceFrom(near) > head.getDistanceFrom(far));
+
+    // Any direction: length (0.08 + 0.35 p) along (x, y) / r.
+    const juce::Point<double> h2{-0.3, 0.4}; // r = 0.5
+    const auto t = StarChart::cometTailEnd(h2, h2.x, h2.y, 0.5);
+    const double len = 0.08 + 0.35 * 0.5;
+    CHECK(h2.getDistanceFrom(t) == Catch::Approx(len).margin(1e-9));
+    CHECK(t.x == Catch::Approx(h2.x + len * (-0.6)).margin(1e-9));
+    CHECK(t.y == Catch::Approx(h2.y + len * 0.8).margin(1e-9));
+    CHECK(std::hypot(t.x, t.y) > std::hypot(h2.x, h2.y));
+
+    // Degenerate inputs stay finite.
+    const auto d = StarChart::cometTailEnd({0.0, 0.0}, 0.0, 0.0, 1.0);
+    CHECK(std::isfinite(d.x));
+    CHECK(std::isfinite(d.y));
+    const auto c = StarChart::cometTailEnd(head, 0.6, 0.0, 7.0); // proximity is clamped to 0..1
+    CHECK(c.x == Catch::Approx(near.x).margin(1e-9));
+}
+
+TEST_CASE("An active comet is drawn from telemetry on the star chart", "[plugin][editor][comet]")
+{
+    CartographerAudioProcessor p;
+    setPlain(p, "comet_rate", 1.0f);
+    setPlain(p, "time_scale", 8.0f);
+    prepare(p, 48000.0, 512);
+    const auto& t = p.getTelemetry();
+    int blocks = 0;
+    while (!t.cometActive.load() && blocks < 6000) { // up to ~64 s of audio
+        render(p, 512, 512);
+        ++blocks;
+    }
+    REQUIRE(t.cometActive.load());
+
+    auto* editor = dynamic_cast<cp::CartographerEditor*>(p.createEditor());
+    REQUIRE(editor != nullptr);
+    std::unique_ptr<juce::AudioProcessorEditor> owner(editor);
+    auto& chart = editor->starChart();
+    const auto head = chart.mapToScreen({static_cast<double>(t.cometX.load()), static_cast<double>(t.cometY.load())});
+    auto image = editor->createComponentSnapshot(chart.getBounds());
+    REQUIRE(image.isValid());
+    const int hx = juce::roundToInt(head.x), hy = juce::roundToInt(head.y);
+    REQUIRE(image.getBounds().contains(hx, hy));
+    // The head has a near-white core; nothing else is that bright at the comet position.
+    CHECK(image.getPixelAt(hx, hy).getBrightness() > 0.85f);
+
+    // The comet colour is part of the palette.
+    CHECK(cp::palette::comet.getAlpha() == 0xff);
 }

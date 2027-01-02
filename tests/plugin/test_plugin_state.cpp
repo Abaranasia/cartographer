@@ -37,6 +37,8 @@ TEST_CASE("State round-trips every parameter", "[plugin][state]")
     setPlain(a, "master_volume", -12.5f);
     setPlain(a, "align_tolerance", 17.0f);
     setPlain(a, "seed", 4321.0f);
+    setPlain(a, "comet_rate", 0.5f);
+    setPlain(a, "comet_level", 0.2f);
     for (int i = 0; i < cp::kNumPlanets; ++i) {
         setPlain(a, planetId(i, "enable"), i % 2 == 0 ? 0.0f : 1.0f);
         setPlain(a, planetId(i, "radius"), 0.12f + 0.07f * static_cast<float>(i));
@@ -56,6 +58,26 @@ TEST_CASE("State round-trips every parameter", "[plugin][state]")
         INFO(id);
         CHECK(raw(b, id) == Catch::Approx(raw(a, id)).epsilon(1e-6));
     }
+    CHECK(raw(b, "comet_rate") == Catch::Approx(0.5f));
+    CHECK(raw(b, "comet_level") == Catch::Approx(0.2f));
+}
+
+TEST_CASE("A state saved before comets existed loads with comets off", "[plugin][state][comet]")
+{
+    CartographerAudioProcessor a, b;
+    setPlain(a, "root", 40.0f);
+    auto state = a.getValueTreeState().copyState();
+    // Drop the comet parameter children, as a build that predates them would have saved.
+    for (int i = state.getNumChildren() - 1; i >= 0; --i)
+        if (state.getChild(i).getProperty("id").toString().startsWith("comet_")) state.removeChild(i, nullptr);
+    juce::MemoryBlock mb;
+    if (const auto xml = state.createXml()) juce::AudioProcessor::copyXmlToBinary(*xml, mb);
+    setPlain(b, "comet_rate", 0.9f); // a stale non-default value must not survive a legacy load
+    b.setStateInformation(mb.getData(), static_cast<int>(mb.getSize()));
+    CHECK(raw(b, "root") == 40.0f);
+    CHECK(raw(b, "comet_rate") == 0.0f);
+    CHECK(raw(b, "comet_level") == Catch::Approx(0.6f));
+    CHECK(b.readEngineParams().cometRate == 0.0f);
 }
 
 TEST_CASE("Planet positions persist and the saved XML carries a schema version", "[plugin][state]")

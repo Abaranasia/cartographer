@@ -51,22 +51,22 @@ Chain strategy: stacked-to-main
 
 ### Phase 4: PR1 close
 - [x] 4.1 Verify: full `ctest --test-dir build -C Release` (baseline 143/143 plus new) and golden green; build-plugin tree still builds and passes (plugin keeps rate 0).
-- [ ] 4.2 Commit PR1 (conventional), cut `feat/comets-plugin`.
+- [x] 4.2 Commit PR1 (conventional), cut `feat/comets-plugin`.
 
 ## PR2 Plugin (branch feat/comets-plugin, base feat/comets)
 
 ### Phase 5: Parameters and presets (design step 8)
-- [ ] 5.1 RED `tests/plugin/PluginTestUtils.h` (`expectedCometIds()` in `allExpectedIds`), `test_plugin_params.cpp`: 56 IDs, order, hints (54 `kParameterVersion`, 2 `kParameterVersionComets`), defaults, engine receives them.
-- [ ] 5.2 RED `test_plugin_state.cpp`: round trip 0.5/0.2; legacy blob loads rate 0; Init preset equals defaults; factory presets keep comets off.
-- [ ] 5.3 GREEN `ParameterLayout.h/.cpp`: `kParameterVersionComets=2`, IDs, `pid` overload, `addFloat` hint, append after planet loop.
-- [ ] 5.4 GREEN `PluginProcessor.h/.cpp`: pointers, `readEngineParams`.
-- [ ] 5.5 GREEN `PresetManager.cpp`: `PresetDef` fields at defaults, `toValues`.
+- [x] 5.1 RED `tests/plugin/PluginTestUtils.h` (`expectedCometIds()` in `allExpectedIds`), `test_plugin_params.cpp`: 56 IDs, order, hints (54 `kParameterVersion`, 2 `kParameterVersionComets`), defaults, engine receives them.
+- [x] 5.2 RED `test_plugin_state.cpp`: round trip 0.5/0.2; legacy blob loads rate 0; Init preset equals defaults; factory presets keep comets off.
+- [x] 5.3 GREEN `ParameterLayout.h/.cpp`: `kParameterVersionComets=2`, IDs, `pid` overload, `addFloat` hint, append after planet loop.
+- [x] 5.4 GREEN `PluginProcessor.h/.cpp`: pointers, `readEngineParams`.
+- [x] 5.5 GREEN `PresetManager.cpp`: `PresetDef` fields at defaults, `toValues`.
 
 ### Phase 6: Editor and StarChart (design step 9)
-- [ ] 6.1 RED `test_plugin_editor.cpp`: 17 knobs at 760x560 inside bounds, no overlap via `knobBounds()`; `cometTailEnd` anti-sunward, grows with proximity.
-- [ ] 6.2 GREEN `PluginEditor.h/.cpp`: two knobs after Seed, 5x4 grid, shared panel-width helper, 56 px text box, `knobBounds()`.
-- [ ] 6.3 GREEN `StarChart.h/.cpp`, `CartographerLookAndFeel.h`: `palette::comet`, `cometTailEnd`, head/tail/flash after moons only when `cometActive`.
+- [x] 6.1 RED `test_plugin_editor.cpp`: 17 knobs at 760x560 inside bounds, no overlap via `knobBounds()`; `cometTailEnd` anti-sunward, grows with proximity.
+- [x] 6.2 GREEN `PluginEditor.h/.cpp`: two knobs after Seed, 5x4 grid, shared panel-width helper, 56 px text box, `knobBounds()`.
+- [x] 6.3 GREEN `StarChart.h/.cpp`, `CartographerLookAndFeel.h`: `palette::comet`, `cometTailEnd`, head/tail/flash after moons only when `cometActive`.
 
 ### Phase 7: Docs and close
-- [ ] 7.1 `README.md` comets section; update `openspec/ROADMAP.md` status.
+- [x] 7.1 `README.md` comets section; update `openspec/ROADMAP.md` status.
 - [ ] 7.2 Verify: full Release ctest for build-plugin (baseline 200/200 plus new) and build (143/143 plus new); build with warnings as errors.

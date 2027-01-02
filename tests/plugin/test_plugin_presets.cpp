@@ -134,6 +134,26 @@ TEST_CASE("Init preset equals the parameter defaults", "[plugin][presets]")
     }
 }
 
+TEST_CASE("Factory presets keep comets off at the default level", "[plugin][presets][comet]")
+{
+    for (int i = 0; i < PresetManager::numFactoryPresets(); ++i) {
+        INFO(PresetManager::factoryPresetName(i));
+        bool sawRate = false, sawLevel = false;
+        for (const auto& [id, plain] : PresetManager::factoryPresetValues(i)) {
+            if (id == "comet_rate") {
+                sawRate = true;
+                CHECK(plain == 0.0f);
+            }
+            if (id == "comet_level") {
+                sawLevel = true;
+                CHECK(plain == Catch::Approx(0.6f));
+            }
+        }
+        CHECK(sawRate);
+        CHECK(sawLevel);
+    }
+}
+
 TEST_CASE("Loading a preset never latches the momentary Force Alignment parameter", "[plugin][presets]")
 {
     TempDir tmp;
